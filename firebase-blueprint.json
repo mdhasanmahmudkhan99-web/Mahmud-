@@ -2,16 +2,20 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated phone user profile and active Somiti workspace pointer.",
+      "description": "Authenticated Google account profile and active Somiti workspace pointer.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
           "description": "Firebase Auth UID of the user."
         },
+        "email": {
+          "type": "string",
+          "description": "Verified lowercase Google account email."
+        },
         "phoneNumber": {
           "type": "string",
-          "description": "Verified E.164 phone number from Firebase Phone Auth."
+          "description": "Optional phone number associated with profile."
         },
         "displayName": {
           "type": "string",
@@ -36,7 +40,7 @@
     },
     "Somiti": {
       "title": "Somiti",
-      "description": "Cooperative savings society (Somiti) configuration, branding, and bounded phone-based role access lists.",
+      "description": "Cooperative savings society (Somiti) configuration, branding, and bounded email/phone role access lists.",
       "type": "object",
       "properties": {
         "ownerUid": {
@@ -71,6 +75,18 @@
           "type": "string",
           "description": "Bounded list (max 50) of approved member E.164 phone numbers."
         },
+        "adminPresidentEmails": {
+          "type": "string",
+          "description": "Bounded list (max 5) of admin and president verified emails."
+        },
+        "officialEmails": {
+          "type": "string",
+          "description": "Bounded list (max 10) of admin, president, and cashier verified emails."
+        },
+        "memberEmails": {
+          "type": "string",
+          "description": "Bounded list (max 50) of member verified emails."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -97,7 +113,7 @@
     },
     "SomitiMember": {
       "title": "SomitiMember",
-      "description": "Member directory entry with role, approval status, E.164 linkedPhone, and financial targets.",
+      "description": "Member directory entry with role, approval status, linkedEmail/linkedPhone, and financial targets.",
       "type": "object",
       "properties": {
         "ownerUid": {
@@ -118,7 +134,15 @@
         },
         "linkedPhone": {
           "type": "string",
-          "description": "Normalized E.164 phone number used for Phone OTP matching."
+          "description": "Optional normalized E.164 phone number."
+        },
+        "email": {
+          "type": "string",
+          "description": "Google/Gmail address for member login."
+        },
+        "linkedEmail": {
+          "type": "string",
+          "description": "Normalized lowercase Google email used for Google Sign-In matching."
         },
         "role": {
           "type": "string",
@@ -144,11 +168,19 @@
         },
         "adminPresidentPhones": {
           "type": "string",
-          "description": "Denormalized bounded list (max 5) of admin/president E.164 phone numbers."
+          "description": "Denormalized bounded list (max 5) of admin/president phone numbers."
         },
         "officialPhones": {
           "type": "string",
-          "description": "Denormalized bounded list (max 10) of official E.164 phone numbers."
+          "description": "Denormalized bounded list (max 10) of official phone numbers."
+        },
+        "adminPresidentEmails": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 5) of admin/president emails."
+        },
+        "officialEmails": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 10) of official emails."
         },
         "createdAt": {
           "type": "string",
@@ -200,7 +232,11 @@
         },
         "memberLinkedPhone": {
           "type": "string",
-          "description": "Normalized E.164 phone number of the member for scoped queries."
+          "description": "Optional normalized E.164 phone number of the member."
+        },
+        "memberLinkedEmail": {
+          "type": "string",
+          "description": "Normalized lowercase Google email of the member for scoped queries."
         },
         "amount": {
           "type": "integer",
@@ -228,11 +264,19 @@
         },
         "adminPresidentPhones": {
           "type": "string",
-          "description": "Denormalized bounded list (max 5) of admin/president E.164 phone numbers."
+          "description": "Denormalized bounded list (max 5) of admin/president phone numbers."
         },
         "officialPhones": {
           "type": "string",
-          "description": "Denormalized bounded list (max 10) of official E.164 phone numbers."
+          "description": "Denormalized bounded list (max 10) of official phone numbers."
+        },
+        "adminPresidentEmails": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 5) of admin/president emails."
+        },
+        "officialEmails": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 10) of official emails."
         },
         "createdAt": {
           "type": "string",
@@ -294,15 +338,27 @@
         },
         "adminPresidentPhones": {
           "type": "string",
-          "description": "Denormalized bounded list (max 5) of admin/president E.164 phone numbers."
+          "description": "Denormalized bounded list (max 5) of admin/president phone numbers."
         },
         "officialPhones": {
           "type": "string",
-          "description": "Denormalized bounded list (max 10) of official E.164 phone numbers."
+          "description": "Denormalized bounded list (max 10) of official phone numbers."
         },
         "audiencePhones": {
           "type": "string",
-          "description": "Denormalized bounded list (max 50) of member E.164 phone numbers allowed to read notices."
+          "description": "Denormalized bounded list (max 50) of member phone numbers."
+        },
+        "adminPresidentEmails": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 5) of admin/president emails."
+        },
+        "officialEmails": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 10) of official emails."
+        },
+        "audienceEmails": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 50) of member emails allowed to read notices."
         },
         "createdAt": {
           "type": "string",
@@ -337,11 +393,11 @@
     },
     "/somitis/{somitiId}": {
       "schema": { "$ref": "#/entities/Somiti" },
-      "description": "Somiti configuration, branding, and bounded phone-based role lists."
+      "description": "Somiti configuration, branding, and bounded email/phone role lists."
     },
     "/somitis/{somitiId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/SomitiMember" },
-      "description": "Somiti members directory with PII protected by role and linkedPhone."
+      "description": "Somiti members directory with PII protected by role and linkedEmail/linkedPhone."
     },
     "/somitis/{somitiId}/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/SomitiPayment" },

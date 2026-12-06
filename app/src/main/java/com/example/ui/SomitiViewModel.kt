@@ -14,6 +14,7 @@ import com.example.data.repository.SomitiRepository
 import com.example.data.repository.WorkspaceResolution
 import com.example.util.friendlyFirestoreMessage
 import com.example.util.normalizeBdPhoneE164
+import com.example.util.normalizeEmail
 import com.example.util.todayIsoDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,7 +43,12 @@ enum class SomitiTab(val labelMember: String, val labelOfficial: String) {
 sealed interface SomitiUiState {
     data object Loading : SomitiUiState
     data class Suspended(val memberName: String, val somitiName: String) : SomitiUiState
-    data class NeedsOnboarding(val phoneNumber: String, val personalSomitiId: String) : SomitiUiState
+    data class NeedsOnboarding(
+        val accountEmail: String,
+        val phoneNumber: String,
+        val displayName: String,
+        val personalSomitiId: String,
+    ) : SomitiUiState
     data class Error(val message: String) : SomitiUiState
     data class Ready(
         val somiti: Somiti,
@@ -65,10 +71,12 @@ private sealed interface WorkspaceState {
 class SomitiViewModel(
     private val repository: SomitiRepository,
     private val currentUid: String,
+    rawEmail: String,
     rawPhone: String,
     private val currentDisplayName: String,
 ) : ViewModel() {
 
+    private val currentEmail: String = normalizeEmail(rawEmail)
     private val currentPhone: String = normalizeBdPhoneE164(rawPhone)
 
     private val _workspaceState = MutableStateFlow<WorkspaceState>(WorkspaceState.Loading)
@@ -107,7 +115,9 @@ class SomitiViewModel(
 
                     is WorkspaceResolution.NeedsOnboarding -> flowOf(
                         SomitiUiState.NeedsOnboarding(
+                            accountEmail = resolution.accountEmail,
                             phoneNumber = resolution.phoneNumber,
+                            displayName = currentDisplayName,
                             personalSomitiId = resolution.personalSomitiId,
                         )
                     )
@@ -140,15 +150,15 @@ class SomitiViewModel(
             val somiti = somitiResult.getOrNull()
                 ?: return@flatMapLatest flowOf(SomitiUiState.Error("সমিতির তথ্য খুঁজে পাওয়া যায়নি।"))
 
-            val membersFlow = repository.observeMembers(resolution.somitiId, somiti, currentPhone, currentUid)
+            val membersFlow = repository.observeMembers(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid)
                 .map<List<SomitiMember>, Result<List<SomitiMember>>> { Result.success(it) }
                 .catch { emit(Result.failure(it)) }
 
-            val paymentsFlow = repository.observePayments(resolution.somitiId, somiti, currentPhone, currentUid)
+            val paymentsFlow = repository.observePayments(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid)
                 .map<List<SomitiPayment>, Result<List<SomitiPayment>>> { Result.success(it) }
                 .catch { emit(Result.failure(it)) }
 
-            val noticesFlow = repository.observeNotices(resolution.somitiId, somiti, currentPhone, currentUid)
+            val noticesFlow = repository.observeNotices(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid)
                 .map<List<SomitiNotice>, Result<List<SomitiNotice>>> { Result.success(it) }
                 .catch { emit(Result.failure(it)) }
 
@@ -163,7 +173,8 @@ class SomitiViewModel(
                 val notices = nRes.getOrDefault(emptyList())
 
                 val currentMember = members.firstOrNull {
-                    currentPhone.isNotBlank() && it.linkedPhone == currentPhone
+                    (currentEmail.isNotBlank() && it.linkedEmail == currentEmail) ||
+                        (currentPhone.isNotBlank() && it.linkedPhone == currentPhone)
                 } ?: resolution.currentMember
 
                 if (currentMember?.parsedStatus == MemberStatus.INACTIVE) {
@@ -174,7 +185,7 @@ class SomitiViewModel(
                 }
 
                 val actualRole = if (
-                    repository.isBootstrappedAdmin(currentUid) ||
+                    repository.isBootstrappedAdmin(currentUid, currentEmail) ||
                     somiti.ownerUid == currentUid ||
                     somiti.id == "ws_$currentUid"
                 ) {
@@ -205,6 +216,7 @@ class SomitiViewModel(
             try {
                 val res = repository.resolveWorkspaceForUser(
                     uid = currentUid,
+                    rawEmail = currentEmail,
                     rawPhone = currentPhone,
                     displayName = currentDisplayName,
                 )
@@ -217,10 +229,18 @@ class SomitiViewModel(
         }
     }
 
-    fun createPersonalWorkspace(loadSampleData: Boolean) {
+    fun createPersonalWorkspace(
+        loadSampleData: Boolean,
+        ownerName: String = "",
+        committeeName: String = "",
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.createPersonalWorkspace(includeSampleData = loadSampleData)
+            val result = repository.createPersonalWorkspace(
+                includeSampleData = loadSampleData,
+                customOwnerName = ownerName,
+                customCommitteeName = committeeName,
+            )
             _isBusy.value = false
             if (result.isSuccess) {
                 _toastEvents.tryEmit("আপনার সমিতি ওয়ার্কস্পেস তৈরি হয়েছে।")
@@ -240,7 +260,17 @@ class SomitiViewModel(
     }
 
     fun selectTab(tab: SomitiTab) {
+        if (tab == SomitiTab.SETTINGS && _previewRoleOverride.value != null) {
+            _previewRoleOverride.value = null
+        }
         _activeTab.value = tab
+    }
+
+    fun exitPreviewMode(openSettings: Boolean = true) {
+        _previewRoleOverride.value = null
+        if (openSettings) {
+            _activeTab.value = SomitiTab.SETTINGS
+        }
     }
 
     fun updateMemberSearch(query: String) {
@@ -260,7 +290,7 @@ class SomitiViewModel(
         if (role == SomitiRole.MEMBER && _activeTab.value == SomitiTab.MEMBERS) {
             _activeTab.value = SomitiTab.DASHBOARD
         }
-        if (role != SomitiRole.ADMIN && _activeTab.value == SomitiTab.SETTINGS) {
+        if (role != null && role != SomitiRole.ADMIN && _activeTab.value == SomitiTab.SETTINGS) {
             _activeTab.value = SomitiTab.DASHBOARD
         }
     }
@@ -270,6 +300,7 @@ class SomitiViewModel(
         memberCode: String,
         name: String,
         phone: String,
+        email: String,
         role: SomitiRole,
         status: MemberStatus,
         monthlyFee: Long,
@@ -288,6 +319,7 @@ class SomitiViewModel(
                 memberCode = memberCode,
                 name = name,
                 phone = phone,
+                email = email,
                 role = role,
                 status = status,
                 monthlyFee = monthlyFee,

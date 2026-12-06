@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -34,17 +35,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +60,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -93,6 +99,8 @@ import com.example.ui.screens.NoticesScreen
 import com.example.ui.screens.PaymentEditorDialog
 import com.example.ui.screens.PaymentsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.AdminPurple
+import com.example.ui.theme.AdminPurpleSoft
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldDeep
@@ -163,10 +171,23 @@ fun SomitiShell(
 
         is SomitiUiState.NeedsOnboarding -> {
             OnboardingWorkspaceScreen(
-                phoneNumber = state.phoneNumber,
+                accountEmail = state.accountEmail,
+                initialName = state.displayName,
                 isBusy = isBusy,
-                onCreateWithSampleClick = { viewModel.createPersonalWorkspace(loadSampleData = true) },
-                onCreateEmptyClick = { viewModel.createPersonalWorkspace(loadSampleData = false) },
+                onCreateWithSampleClick = { ownerName, committeeName ->
+                    viewModel.createPersonalWorkspace(
+                        loadSampleData = true,
+                        ownerName = ownerName,
+                        committeeName = committeeName,
+                    )
+                },
+                onCreateEmptyClick = { ownerName, committeeName ->
+                    viewModel.createPersonalWorkspace(
+                        loadSampleData = false,
+                        ownerName = ownerName,
+                        committeeName = committeeName,
+                    )
+                },
                 onRefreshClick = viewModel::refreshWorkspace,
                 onSignOutClick = onSignOutClick,
             )
@@ -183,7 +204,7 @@ fun SomitiShell(
         }
 
         is SomitiUiState.Ready -> {
-            val tabs = remember(state.effectiveRole) {
+            val tabs = remember(state.effectiveRole, state.canPreviewRoles) {
                 buildList {
                     add(SomitiTab.DASHBOARD)
                     if (state.effectiveRole != SomitiRole.MEMBER) {
@@ -191,7 +212,7 @@ fun SomitiShell(
                     }
                     add(SomitiTab.PAYMENTS)
                     add(SomitiTab.NOTICES)
-                    if (state.effectiveRole.canManageSettings) {
+                    if (state.effectiveRole.canManageSettings || state.canPreviewRoles) {
                         add(SomitiTab.SETTINGS)
                     }
                 }
@@ -210,7 +231,8 @@ fun SomitiShell(
                             tickerBanner = state.somiti.tickerBanner,
                             userName = state.currentMember?.name ?: "সদস্য",
                             effectiveRole = state.effectiveRole,
-                            isPreviewing = state.effectiveRole != state.actualRole,
+                            isPreviewing = state.canPreviewRoles && state.effectiveRole != state.actualRole,
+                            onExitPreviewClick = { viewModel.exitPreviewMode(openSettings = true) },
                             onSignOutClick = onSignOutClick,
                         )
                     },
@@ -232,6 +254,7 @@ fun SomitiShell(
                                         NavigationBarItem(
                                             selected = currentTab == tab,
                                             onClick = { viewModel.selectTab(tab) },
+                                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
                                             icon = { Icon(tabIcon(tab), contentDescription = label) },
                                             label = {
                                                 Text(
@@ -274,6 +297,7 @@ fun SomitiShell(
                                     NavigationRailItem(
                                         selected = currentTab == tab,
                                         onClick = { viewModel.selectTab(tab) },
+                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
                                         icon = { Icon(tabIcon(tab), contentDescription = label) },
                                         label = { Text(label) },
                                         colors = NavigationRailItemDefaults.colors(
@@ -398,12 +422,13 @@ fun SomitiShell(
                     allowAdminRole = state.actualRole == SomitiRole.ADMIN,
                     isBusy = isBusy,
                     onDismiss = { showMemberDialog = false },
-                    onSave = { code, name, phone, role, status, monthly, expected, address ->
+                    onSave = { code, name, phone, email, role, status, monthly, expected, address ->
                         viewModel.saveMember(
                             editMemberId = editingMember?.id,
                             memberCode = code,
                             name = name,
                             phone = phone,
+                            email = email,
                             role = role,
                             status = status,
                             monthlyFee = monthly,
@@ -479,12 +504,13 @@ fun SomitiShell(
 }
 
 @Composable
-private fun SomitiTopHeader(
+internal fun SomitiTopHeader(
     committeeName: String,
     tickerBanner: String,
     userName: String,
     effectiveRole: SomitiRole,
     isPreviewing: Boolean,
+    onExitPreviewClick: () -> Unit,
     onSignOutClick: () -> Unit,
 ) {
     Column(
@@ -570,6 +596,15 @@ private fun SomitiTopHeader(
                             shape = CircleShape,
                             color = GoldAccent.copy(alpha = 0.22f),
                             border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .then(
+                                    if (isPreviewing) {
+                                        Modifier.clickable(onClick = onExitPreviewClick)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                         ) {
                             Text(
                                 text = if (isPreviewing) "${effectiveRole.labelBn} (প্রিভিউ)" else effectiveRole.labelBn,
@@ -612,19 +647,81 @@ private fun SomitiTopHeader(
                 }
             }
         }
+
+        if (isPreviewing) {
+            Surface(
+                color = AdminPurpleSoft,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Visibility,
+                            contentDescription = null,
+                            tint = AdminPurple,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "প্রিভিউ: ${effectiveRole.labelBn} হিসেবে দেখছেন",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AdminPurple,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = onExitPreviewClick,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = AdminPurple,
+                            contentColor = Color.White,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("exit_preview_role_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AdminPanelSettings,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "অ্যাডমিনে ফিরুন",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun OnboardingWorkspaceScreen(
-    phoneNumber: String,
+    accountEmail: String,
+    initialName: String,
     isBusy: Boolean,
-    onCreateWithSampleClick: () -> Unit,
-    onCreateEmptyClick: () -> Unit,
+    onCreateWithSampleClick: (ownerName: String, committeeName: String) -> Unit,
+    onCreateEmptyClick: (ownerName: String, committeeName: String) -> Unit,
     onRefreshClick: () -> Unit,
     onSignOutClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    var ownerName by remember(initialName) { mutableStateOf(initialName) }
+    var committeeName by remember { mutableStateOf("আমার সমিতি") }
 
     Box(
         modifier = Modifier
@@ -654,7 +751,7 @@ private fun OnboardingWorkspaceScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.PhoneAndroid,
+                            imageVector = Icons.Filled.Email,
                             contentDescription = null,
                             tint = EmeraldDark,
                             modifier = Modifier.size(28.dp),
@@ -662,16 +759,58 @@ private fun OnboardingWorkspaceScreen(
                     }
                 }
                 Text(
-                    text = "সমিতিতে যুক্ত হওয়ার অপেক্ষায়",
+                    text = "নতুন অ্যাকাউন্ট তৈরি করুন",
                     style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "আপনার মোবাইল নম্বরটি এখনও মূল সমিতির সদস্য তালিকায় যুক্ত করা হয়নি। অনুগ্রহ করে অ্যাডমিন বা সভাপতিকে নিচের নম্বরটি দিন অথবা নিজের ব্যক্তিগত সমিতি শুরু করুন।",
+                    text = "আপনার নিজের নতুন সমিতি অ্যাকাউন্ট খুলে এখনই অ্যাপ চালানো শুরু করুন অথবা বন্ধু মহল সমিতিতে যুক্ত হোন।",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+
+                OutlinedTextField(
+                    value = ownerName,
+                    onValueChange = { ownerName = it },
+                    label = { Text("আপনার নাম") },
+                    placeholder = { Text("যেমন: মোঃ হাসান মাহমুদ") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("onboarding_owner_name_input"),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                OutlinedTextField(
+                    value = committeeName,
+                    onValueChange = { committeeName = it },
+                    label = { Text("সমিতির নাম") },
+                    placeholder = { Text("যেমন: বন্ধু মহল সঞ্চয় সমিতি") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("onboarding_committee_name_input"),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                Button(
+                    onClick = { onCreateWithSampleClick(ownerName, committeeName) },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth().testTag("create_sample_workspace_button"),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("নমুনা ডাটা দিয়ে অ্যাকাউন্ট খুলুন")
+                }
+
+                OutlinedButton(
+                    onClick = { onCreateEmptyClick(ownerName, committeeName) },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth().testTag("create_empty_workspace_button"),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("খালি নতুন সমিতি অ্যাকাউন্ট খুলুন")
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -688,22 +827,25 @@ private fun OnboardingWorkspaceScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "আপনার যাচাইকৃত মোবাইল নম্বর",
+                                text = "বন্ধু মহল সমিতিতে যোগ দিতে চাইলে এই Gmail অ্যাডমিনকে দিন",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldDark,
                             )
                             Text(
-                                text = phoneNumber,
-                                style = MaterialTheme.typography.titleMedium,
+                                text = accountEmail,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = EmeraldDeep,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         OutlinedButton(
                             onClick = {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("Phone", phoneNumber))
-                                Toast.makeText(context, "মোবাইল নম্বর কপি করা হয়েছে", Toast.LENGTH_SHORT).show()
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("Gmail", accountEmail))
+                                Toast.makeText(context, "ইমেইল কপি করা হয়েছে", Toast.LENGTH_SHORT).show()
                             },
                             shape = RoundedCornerShape(10.dp),
                         ) {
@@ -714,7 +856,7 @@ private fun OnboardingWorkspaceScreen(
                     }
                 }
 
-                Button(
+                OutlinedButton(
                     onClick = onRefreshClick,
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth().testTag("refresh_membership_button"),
@@ -725,35 +867,13 @@ private fun OnboardingWorkspaceScreen(
                     Text("অ্যাডমিন অনুমোদনের পর রিফ্রেশ করুন")
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Button(
-                    onClick = onCreateWithSampleClick,
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth().testTag("create_sample_workspace_button"),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("নমুনা ডাটা দিয়ে নতুন সমিতি খুলুন")
-                }
-
-                OutlinedButton(
-                    onClick = onCreateEmptyClick,
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth().testTag("create_empty_workspace_button"),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("খালি নতুন সমিতি খুলুন")
-                }
-
                 OutlinedButton(
                     onClick = onSignOutClick,
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth().testTag("onboarding_sign_out_button"),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("অন্য নম্বর দিয়ে লগইন (লগআউট)", color = DangerRed)
+                    Text("অন্য Google অ্যাকাউন্ট ব্যবহার করুন (লগআউট)", color = DangerRed)
                 }
             }
         }

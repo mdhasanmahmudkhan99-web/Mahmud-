@@ -38,8 +38,10 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
           fi
           if [ ! -f debug.keystore ]; then
+            echo "WARNING: debug.keystore.base64 missing; generating fallback keystore"
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256" || true
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-configuration-cache

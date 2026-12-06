@@ -55,6 +55,7 @@ enum class NoticePriority(val wireValue: String, val labelBn: String) {
 data class UserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val email: String = "",
     val phoneNumber: String = "",
     val displayName: String = "",
     val activeSomitiId: String = "",
@@ -74,6 +75,9 @@ data class Somiti(
     val adminPresidentPhones: List<String> = emptyList(),
     val officialPhones: List<String> = emptyList(),
     val memberPhones: List<String> = emptyList(),
+    val adminPresidentEmails: List<String> = emptyList(),
+    val officialEmails: List<String> = emptyList(),
+    val memberEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -87,6 +91,8 @@ data class SomitiMember(
     val name: String = "",
     val phone: String = "",
     val linkedPhone: String? = null,
+    val email: String = "",
+    val linkedEmail: String? = null,
     val role: String = SomitiRole.MEMBER.wireValue,
     val status: String = MemberStatus.APPROVED.wireValue,
     val monthlyFee: Long = 500L,
@@ -94,6 +100,8 @@ data class SomitiMember(
     val address: String = "",
     val adminPresidentPhones: List<String> = emptyList(),
     val officialPhones: List<String> = emptyList(),
+    val adminPresidentEmails: List<String> = emptyList(),
+    val officialEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -110,6 +118,7 @@ data class SomitiPayment(
     val memberId: String = "",
     val memberName: String = "",
     val memberLinkedPhone: String? = null,
+    val memberLinkedEmail: String? = null,
     val amount: Long = 0L,
     val monthLabel: String = "",
     val method: String = "নগদ (Cash)",
@@ -118,6 +127,8 @@ data class SomitiPayment(
     val collector: String = "",
     val adminPresidentPhones: List<String> = emptyList(),
     val officialPhones: List<String> = emptyList(),
+    val adminPresidentEmails: List<String> = emptyList(),
+    val officialEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -135,6 +146,9 @@ data class SomitiNotice(
     val adminPresidentPhones: List<String> = emptyList(),
     val officialPhones: List<String> = emptyList(),
     val audiencePhones: List<String> = emptyList(),
+    val adminPresidentEmails: List<String> = emptyList(),
+    val officialEmails: List<String> = emptyList(),
+    val audienceEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {

@@ -57,6 +57,8 @@ import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldSoft
 import com.example.util.formatDateBn
 import com.example.util.formatTaka
+import com.example.util.isValidEmail
+import com.example.util.normalizeEmail
 import com.example.util.todayIsoDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,6 +73,7 @@ fun MemberEditorDialog(
         memberCode: String,
         name: String,
         phone: String,
+        email: String,
         role: SomitiRole,
         status: MemberStatus,
         monthlyFee: Long,
@@ -81,6 +84,7 @@ fun MemberEditorDialog(
     var memberCode by remember { mutableStateOf(initialMember?.memberCode ?: "") }
     var name by remember { mutableStateOf(initialMember?.name ?: "") }
     var phone by remember { mutableStateOf(initialMember?.phone ?: "") }
+    var email by remember { mutableStateOf(initialMember?.email ?: "") }
     var role by remember { mutableStateOf(initialMember?.parsedRole ?: SomitiRole.MEMBER) }
     var status by remember { mutableStateOf(initialMember?.parsedStatus ?: MemberStatus.APPROVED) }
     var monthlyFee by remember { mutableStateOf((initialMember?.monthlyFee ?: defaultMonthlyFee).toString()) }
@@ -90,9 +94,12 @@ fun MemberEditorDialog(
     var roleMenuExpanded by remember { mutableStateOf(false) }
     var statusMenuExpanded by remember { mutableStateOf(false) }
 
-    val normalizedPreview = remember(phone) {
-        com.example.util.normalizeBdPhoneE164(phone)
-    }
+    val normalizedEmail = remember(email) { normalizeEmail(email) }
+    val emailValid = remember(normalizedEmail) { isValidEmail(normalizedEmail) }
+    val canSubmit = !isBusy &&
+        name.isNotBlank() &&
+        (normalizedEmail.isBlank() || emailValid) &&
+        (emailValid || phone.trim().length >= 6)
 
     val availableRoles = if (allowAdminRole) {
         SomitiRole.entries
@@ -132,20 +139,39 @@ fun MemberEditorDialog(
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { phone = it },
-                        label = { Text("মোবাইল (OTP) *") },
+                        label = { Text("মোবাইল নম্বর") },
                         placeholder = { Text("017XXXXXXXX") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         singleLine = true,
                         modifier = Modifier.weight(1.2f),
                     )
                 }
-                if (normalizedPreview.isNotBlank()) {
-                    Text(
-                        text = "লগইন নম্বর: $normalizedPreview (এই নম্বরে OTP দিয়ে প্রবেশ করতে পারবেন)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldDark,
-                    )
-                }
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("লগইন ইমেইল (Gmail) *") },
+                    placeholder = { Text("example@gmail.com") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    isError = normalizedEmail.isNotBlank() && !emailValid,
+                    supportingText = {
+                        when {
+                            normalizedEmail.isNotBlank() && !emailValid -> {
+                                Text("সঠিক Gmail / ইমেইল ঠিকানা লিখুন।", color = DangerRed)
+                            }
+                            emailValid -> {
+                                Text(
+                                    "এই Gmail দিয়ে OTP ছাড়াই সরাসরি অ্যাপে প্রবেশ করতে পারবেন।",
+                                    color = EmeraldDark,
+                                )
+                            }
+                            else -> {
+                                Text("সদস্যকে OTP ছাড়া প্রবেশের অনুমতি দিতে তার Gmail দিন।")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 ExposedDropdownMenuBox(
                     expanded = roleMenuExpanded,
                     onExpandedChange = { roleMenuExpanded = it },
@@ -238,6 +264,7 @@ fun MemberEditorDialog(
                         memberCode,
                         name,
                         phone,
+                        normalizedEmail,
                         role,
                         status,
                         monthlyFee.toLongOrNull() ?: defaultMonthlyFee,
@@ -245,7 +272,7 @@ fun MemberEditorDialog(
                         address,
                     )
                 },
-                enabled = !isBusy && name.isNotBlank() && phone.length >= 6,
+                enabled = canSubmit,
             ) {
                 Text("সংরক্ষণ করুন")
             }

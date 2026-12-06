@@ -14,16 +14,27 @@ const [emulatorHost, emulatorPortStr] = (
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
 const ADMIN_UID = "wGLIDOmXnpSytEtlqRkvxkoJSHV2";
+const GMAIL_ADMIN_UID = "HcGX2zW9ArRZTDjJK6N21smHkrS2";
+const ADMIN_EMAIL = "mdhasanmahmudkhan99@gmail.com";
 const ADMIN_PHONE = "+8801700000000";
+
 const PRESIDENT_UID = "pres_uid";
+const PRESIDENT_EMAIL = "president@gmail.com";
 const PRESIDENT_PHONE = "+8801711111111";
+
 const CASHIER_UID = "cashier_uid";
+const CASHIER_EMAIL = "cashier@gmail.com";
 const CASHIER_PHONE = "+8801722222222";
+
 const MEMBER_UID = "member_uid";
+const MEMBER_EMAIL = "member@gmail.com";
 const MEMBER_PHONE = "+8801733333333";
+
+const OTHER_MEMBER_EMAIL = "other@gmail.com";
 const OTHER_MEMBER_PHONE = "+8801744444444";
+
 const STRANGER_UID = "stranger_uid";
-const STRANGER_PHONE = "+8801799999999";
+const STRANGER_EMAIL = "stranger@gmail.com";
 
 function pastDate(msOffset = 5000) {
   return new Date(Date.now() - msOffset);
@@ -33,9 +44,9 @@ function futureDate() {
   return new Date(Date.now() + 120000);
 }
 
-function phoneCtx(uid, phoneNumber) {
+function emailCtx(uid, email, emailVerified = true) {
   return testEnv
-    .authenticatedContext(uid, phoneNumber ? { phone_number: phoneNumber } : {})
+    .authenticatedContext(uid, email ? { email, email_verified: emailVerified } : {})
     .firestore();
 }
 
@@ -80,13 +91,14 @@ test("Unauthenticated user: denied all reads and writes", async () => {
 
 test("UserProfile: owner CRUD succeeds, cross-user and ghost field fail", async () => {
   const ts = pastDate(10000);
-  const aliceDb = phoneCtx(MEMBER_UID, MEMBER_PHONE);
-  const strangerDb = phoneCtx(STRANGER_UID, STRANGER_PHONE);
+  const aliceDb = emailCtx(MEMBER_UID, MEMBER_EMAIL);
+  const strangerDb = emailCtx(STRANGER_UID, STRANGER_EMAIL);
 
   await assertSucceeds(
     aliceDb.collection("users").doc(MEMBER_UID).set({
       userId: MEMBER_UID,
-      phoneNumber: MEMBER_PHONE,
+      email: MEMBER_EMAIL,
+      phoneNumber: "",
       displayName: "Md Saiful Islam",
       activeSomitiId: "ws_" + MEMBER_UID,
       createdAt: ts,
@@ -123,23 +135,23 @@ test("UserProfile: owner CRUD succeeds, cross-user and ghost field fail", async 
   );
 });
 
-test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member)", async () => {
+test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Stranger)", async () => {
   const ts = pastDate(15000);
-  const adminDb = phoneCtx(ADMIN_UID, ADMIN_PHONE);
-  const presDb = phoneCtx(PRESIDENT_UID, PRESIDENT_PHONE);
-  const cashierDb = phoneCtx(CASHIER_UID, CASHIER_PHONE);
-  const memberDb = phoneCtx(MEMBER_UID, MEMBER_PHONE);
-  const strangerDb = phoneCtx(STRANGER_UID, STRANGER_PHONE);
+  const adminDb = emailCtx(ADMIN_UID, ADMIN_EMAIL);
+  const adminByEmailDb = emailCtx("alt_admin_uid", "MdHasanMahmudKhan99@gmail.com");
+  const presDb = emailCtx(PRESIDENT_UID, PRESIDENT_EMAIL);
+  const cashierDb = emailCtx(CASHIER_UID, CASHIER_EMAIL);
+  const memberDb = emailCtx(MEMBER_UID, MEMBER_EMAIL);
+  const unverifiedDb = emailCtx(MEMBER_UID, MEMBER_EMAIL, false);
+  const strangerDb = emailCtx(STRANGER_UID, STRANGER_EMAIL);
 
   const adminPresidentPhones = [ADMIN_PHONE, PRESIDENT_PHONE];
   const officialPhones = [ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE];
-  const memberPhones = [
-    ADMIN_PHONE,
-    PRESIDENT_PHONE,
-    CASHIER_PHONE,
-    MEMBER_PHONE,
-    OTHER_MEMBER_PHONE,
-  ];
+  const memberPhones = [ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE, MEMBER_PHONE, OTHER_MEMBER_PHONE];
+
+  const adminPresidentEmails = [ADMIN_EMAIL, PRESIDENT_EMAIL];
+  const officialEmails = [ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL];
+  const memberEmails = [ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL, MEMBER_EMAIL, OTHER_MEMBER_EMAIL];
 
   // 1. Admin creates bondhu_mohol Somiti
   await assertSucceeds(
@@ -152,10 +164,18 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
       adminPresidentPhones,
       officialPhones,
       memberPhones,
+      adminPresidentEmails,
+      officialEmails,
+      memberEmails,
       createdAt: ts,
       updatedAt: ts,
     })
   );
+
+  // Bootstrapped admin email (case-insensitive) and new Gmail UID can also read/update bondhu_mohol
+  await assertSucceeds(adminByEmailDb.collection("somitis").doc("bondhu_mohol").get());
+  const gmailAdminUidDb = emailCtx(GMAIL_ADMIN_UID, "");
+  await assertSucceeds(gmailAdminUidDb.collection("somitis").doc("bondhu_mohol").get());
 
   // 2. Admin creates members
   await assertSucceeds(
@@ -170,6 +190,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         name: "মোঃ সাইফুল ইসলাম",
         phone: "01733333333",
         linkedPhone: MEMBER_PHONE,
+        email: MEMBER_EMAIL,
+        linkedEmail: MEMBER_EMAIL,
         role: "member",
         status: "approved",
         monthlyFee: 500,
@@ -177,6 +199,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         address: "মিরপুর, ঢাকা",
         adminPresidentPhones,
         officialPhones,
+        adminPresidentEmails,
+        officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
@@ -194,6 +218,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         name: "ডাঃ মাহমুদুল হাসান",
         phone: "01744444444",
         linkedPhone: OTHER_MEMBER_PHONE,
+        email: OTHER_MEMBER_EMAIL,
+        linkedEmail: OTHER_MEMBER_EMAIL,
         role: "member",
         status: "approved",
         monthlyFee: 1000,
@@ -201,6 +227,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         address: "ধানমন্ডি, ঢাকা",
         adminPresidentPhones,
         officialPhones,
+        adminPresidentEmails,
+        officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
@@ -226,6 +254,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         address: "Dhaka",
         adminPresidentPhones,
         officialPhones,
+        adminPresidentEmails,
+        officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
@@ -249,6 +279,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         address: "Dhaka",
         adminPresidentPhones,
         officialPhones,
+        adminPresidentEmails,
+        officialEmails,
         createdAt: futureDate(),
         updatedAt: futureDate(),
       })
@@ -267,6 +299,7 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         memberId: "M-103",
         memberName: "মোঃ সাইফুল ইসলাম",
         memberLinkedPhone: MEMBER_PHONE,
+        memberLinkedEmail: MEMBER_EMAIL,
         amount: 500,
         monthLabel: "ডিসেম্বর ২০২৬",
         method: "বিকাশ (bKash)",
@@ -275,6 +308,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         collector: "মোঃ তানভীর আহমেদ (কোষাধ্যক্ষ)",
         adminPresidentPhones,
         officialPhones,
+        adminPresidentEmails,
+        officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
@@ -292,6 +327,7 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         memberId: "M-104",
         memberName: "ডাঃ মাহমুদুল হাসান",
         memberLinkedPhone: OTHER_MEMBER_PHONE,
+        memberLinkedEmail: OTHER_MEMBER_EMAIL,
         amount: 1000,
         monthLabel: "ডিসেম্বর ২০২৬",
         method: "ব্যাংক ট্রান্সফার",
@@ -300,6 +336,8 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         collector: "মোঃ রাকিবুল হাসান (অ্যাডমিন)",
         adminPresidentPhones,
         officialPhones,
+        adminPresidentEmails,
+        officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
@@ -339,18 +377,21 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
         adminPresidentPhones,
         officialPhones,
         audiencePhones: memberPhones,
+        adminPresidentEmails,
+        officialEmails,
+        audienceEmails: memberEmails,
         createdAt: ts,
         updatedAt: ts,
       })
   );
 
-  // 6. Ordinary Member: PII & query isolation via phone_number
+  // 6. Ordinary Member: PII & query isolation via verified Google email
   await assertSucceeds(
     memberDb
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("members")
-      .where("linkedPhone", "==", MEMBER_PHONE)
+      .where("linkedEmail", "==", MEMBER_EMAIL)
       .get()
   );
   await assertSucceeds(
@@ -358,7 +399,7 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("payments")
-      .where("memberLinkedPhone", "==", MEMBER_PHONE)
+      .where("memberLinkedEmail", "==", MEMBER_EMAIL)
       .get()
   );
   await assertSucceeds(
@@ -366,10 +407,21 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("notices")
-      .where("audiencePhones", "array-contains", MEMBER_PHONE)
+      .where("audienceEmails", "array-contains", MEMBER_EMAIL)
       .get()
   );
 
+  // Unverified email claim must be denied
+  await assertFails(
+    unverifiedDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .collection("members")
+      .where("linkedEmail", "==", MEMBER_EMAIL)
+      .get()
+  );
+
+  // Cross-member isolation & privilege escalation blocked
   await assertFails(
     memberDb
       .collection("somitis")
@@ -402,7 +454,7 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
       .update({ role: "admin", updatedAt: pastDate(1000) })
   );
 
-  // 7. Stranger cannot read anything in bondhu_mohol, but can manage own ws_stranger workspace
+  // 7. Stranger cannot read bondhu_mohol, but can open their own personal workspace
   await assertFails(strangerDb.collection("somitis").doc("bondhu_mohol").get());
   await assertSucceeds(
     strangerDb.collection("somitis").doc("ws_" + STRANGER_UID).set({
@@ -411,9 +463,12 @@ test("Bootstrapped Admin & Phone-Based RBAC (President, Cashier, Ordinary Member
       tagline: "Dhaka",
       defaultMonthlyFee: 500,
       tickerBanner: "",
-      adminPresidentPhones: [STRANGER_PHONE],
-      officialPhones: [STRANGER_PHONE],
-      memberPhones: [STRANGER_PHONE],
+      adminPresidentPhones: [],
+      officialPhones: [],
+      memberPhones: [],
+      adminPresidentEmails: [STRANGER_EMAIL],
+      officialEmails: [STRANGER_EMAIL],
+      memberEmails: [STRANGER_EMAIL],
       createdAt: ts,
       updatedAt: ts,
     })

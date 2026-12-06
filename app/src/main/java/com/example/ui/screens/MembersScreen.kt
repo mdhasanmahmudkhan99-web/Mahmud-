@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Phone
@@ -84,6 +85,8 @@ fun MembersScreen(
             m.name.lowercase().contains(q) ||
             m.phone.lowercase().contains(q) ||
             (m.linkedPhone?.lowercase()?.contains(q) == true) ||
+            m.email.lowercase().contains(q) ||
+            (m.linkedEmail?.lowercase()?.contains(q) == true) ||
             m.memberCode.lowercase().contains(q)
         matchesFilter && matchesQuery
     }
@@ -282,6 +285,28 @@ private fun MemberDirectoryCard(
                         text = member.phone,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            if (member.email.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Email,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = EmeraldPrimary,
+                    )
+                    Text(
+                        text = member.email,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

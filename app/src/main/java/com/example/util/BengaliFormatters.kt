@@ -50,6 +50,14 @@ fun normalizeBdPhoneE164(raw: String): String {
 fun isValidE164Phone(e164: String): Boolean =
     e164.matches(Regex("^\\+[1-9]\\d{7,14}$"))
 
+fun normalizeEmail(raw: String): String = raw.trim().lowercase()
+
+fun isValidEmail(email: String): Boolean {
+    val clean = normalizeEmail(email)
+    return clean.length in 3..150 &&
+        clean.matches(Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"))
+}
+
 fun formatTaka(amount: Long): String {
     val formatter = NumberFormat.getNumberInstance(Locale.Builder().setLanguage("en").setRegion("IN").build())
     return "৳ " + toBengaliDigits(formatter.format(amount))

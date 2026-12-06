@@ -36,8 +36,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.PhoneLoginScreen
+import com.example.auth.AuthScreen
 import com.example.data.repository.SomitiRepository
+import com.example.ui.GuestPreviewShell
 import com.example.ui.SomitiShell
 import com.example.ui.SomitiViewModel
 import com.example.ui.theme.SomitiTheme
@@ -93,10 +94,14 @@ fun AppContent() {
     }
 
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
+    var isGuestPreview by remember { mutableStateOf(false) }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             currentUser = firebaseAuth.currentUser
+            if (firebaseAuth.currentUser != null) {
+                isGuestPreview = false
+            }
         }
         auth.addAuthStateListener(listener)
         onDispose {
@@ -106,9 +111,19 @@ fun AppContent() {
 
     val signedInUser = currentUser
     if (signedInUser == null) {
-        PhoneLoginScreen(
-            onSignedIn = { currentUser = auth.currentUser },
-        )
+        if (isGuestPreview) {
+            GuestPreviewShell(
+                onOpenAccountClick = { isGuestPreview = false },
+            )
+        } else {
+            AuthScreen(
+                onSignedIn = {
+                    isGuestPreview = false
+                    currentUser = auth.currentUser
+                },
+                onBrowseAsGuest = { isGuestPreview = true },
+            )
+        }
     } else {
         key(signedInUser.uid) {
             val viewModel: SomitiViewModel = viewModel(
@@ -121,6 +136,7 @@ fun AppContent() {
                         SomitiViewModel(
                             repository = SomitiRepository(app.applicationContext),
                             currentUid = signedInUser.uid,
+                            rawEmail = signedInUser.email.orEmpty(),
                             rawPhone = signedInUser.phoneNumber.orEmpty(),
                             currentDisplayName = signedInUser.displayName.orEmpty(),
                         )

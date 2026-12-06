@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -21,11 +22,15 @@ class ExampleRobolectricTest {
   val composeTestRule = createAndroidComposeRule<MainActivity>()
 
   @Test
-  fun `app launches and displays phone login screen`() {
+  fun `app launches with account sign in and guest preview mode`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("বন্ধু মহল", appName)
-    composeTestRule.onNodeWithTag("login_phone_input").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("send_otp_button").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("guest_preview_button").performScrollTo().assertIsDisplayed().performClick()
+
+    composeTestRule.onNodeWithTag("guest_open_account_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
   }
 }

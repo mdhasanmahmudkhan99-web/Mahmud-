@@ -57,7 +57,7 @@ fun SettingsScreen(
     var ticker by remember(state.somiti.tickerBanner) { mutableStateOf(state.somiti.tickerBanner) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("settings_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -166,6 +166,7 @@ fun SettingsScreen(
                                         onSelectPreviewRole(if (role == state.actualRole) null else role)
                                     },
                                     label = { Text(role.labelBn) },
+                                    modifier = Modifier.testTag("preview_role_chip_${role.wireValue}"),
                                 )
                             }
                         }
