@@ -1,0 +1,355 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated phone user profile and active Somiti workspace pointer.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Verified E.164 phone number from Firebase Phone Auth."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the user."
+        },
+        "activeSomitiId": {
+          "type": "string",
+          "description": "Currently selected Somiti workspace document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "phoneNumber", "displayName", "activeSomitiId", "createdAt", "updatedAt"]
+    },
+    "Somiti": {
+      "title": "Somiti",
+      "description": "Cooperative savings society (Somiti) configuration, branding, and bounded phone-based role access lists.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "committeeName": {
+          "type": "string",
+          "description": "Official name of the Somiti."
+        },
+        "tagline": {
+          "type": "string",
+          "description": "Location and motto tagline."
+        },
+        "defaultMonthlyFee": {
+          "type": "integer",
+          "description": "Default monthly contribution in Taka."
+        },
+        "tickerBanner": {
+          "type": "string",
+          "description": "Live announcement banner displayed at the top of the app."
+        },
+        "adminPresidentPhones": {
+          "type": "string",
+          "description": "Bounded list (max 5) of admin and president E.164 phone numbers."
+        },
+        "officialPhones": {
+          "type": "string",
+          "description": "Bounded list (max 10) of admin, president, and cashier E.164 phone numbers."
+        },
+        "memberPhones": {
+          "type": "string",
+          "description": "Bounded list (max 50) of approved member E.164 phone numbers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Somiti was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Somiti was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "committeeName",
+        "tagline",
+        "defaultMonthlyFee",
+        "tickerBanner",
+        "adminPresidentPhones",
+        "officialPhones",
+        "memberPhones",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SomitiMember": {
+      "title": "SomitiMember",
+      "description": "Member directory entry with role, approval status, E.164 linkedPhone, and financial targets.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Workspace owner UID."
+        },
+        "memberCode": {
+          "type": "string",
+          "description": "Human-readable member ID (e.g., ADMIN-01, M-101)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Full name of the member."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Phone number of the member."
+        },
+        "linkedPhone": {
+          "type": "string",
+          "description": "Normalized E.164 phone number used for Phone OTP matching."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "president", "cashier", "member"],
+          "description": "Committee role."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved", "inactive"],
+          "description": "Approval status."
+        },
+        "monthlyFee": {
+          "type": "integer",
+          "description": "Monthly contribution target in Taka."
+        },
+        "totalExpected": {
+          "type": "integer",
+          "description": "Total expected contribution in Taka."
+        },
+        "address": {
+          "type": "string",
+          "description": "Address or occupation."
+        },
+        "adminPresidentPhones": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 5) of admin/president E.164 phone numbers."
+        },
+        "officialPhones": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 10) of official E.164 phone numbers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when member was added."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when member was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "memberCode",
+        "name",
+        "phone",
+        "role",
+        "status",
+        "monthlyFee",
+        "totalExpected",
+        "address",
+        "adminPresidentPhones",
+        "officialPhones",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SomitiPayment": {
+      "title": "SomitiPayment",
+      "description": "Contribution payment ledger entry for digital receipts and member balance calculations.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Workspace owner UID."
+        },
+        "receiptCode": {
+          "type": "string",
+          "description": "Unique transaction/receipt code (e.g., TRX-8001)."
+        },
+        "memberId": {
+          "type": "string",
+          "description": "Document ID of the member."
+        },
+        "memberName": {
+          "type": "string",
+          "description": "Denormalized member name for receipt display."
+        },
+        "memberLinkedPhone": {
+          "type": "string",
+          "description": "Normalized E.164 phone number of the member for scoped queries."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Payment amount in Taka."
+        },
+        "monthLabel": {
+          "type": "string",
+          "description": "Month or period description."
+        },
+        "method": {
+          "type": "string",
+          "description": "Payment method (Cash, bKash, Nagad, Bank Transfer)."
+        },
+        "paymentDate": {
+          "type": "string",
+          "description": "ISO date string (YYYY-MM-DD)."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional receipt note or TrxID."
+        },
+        "collector": {
+          "type": "string",
+          "description": "Name and role of collector."
+        },
+        "adminPresidentPhones": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 5) of admin/president E.164 phone numbers."
+        },
+        "officialPhones": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 10) of official E.164 phone numbers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when payment was recorded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when payment was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "receiptCode",
+        "memberId",
+        "memberName",
+        "amount",
+        "monthLabel",
+        "method",
+        "paymentDate",
+        "note",
+        "collector",
+        "adminPresidentPhones",
+        "officialPhones",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SomitiNotice": {
+      "title": "SomitiNotice",
+      "description": "Official notice board announcement for Somiti members.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Workspace owner UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Notice headline."
+        },
+        "body": {
+          "type": "string",
+          "description": "Notice details."
+        },
+        "noticeDate": {
+          "type": "string",
+          "description": "ISO date string (YYYY-MM-DD)."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "urgent"],
+          "description": "Priority level."
+        },
+        "author": {
+          "type": "string",
+          "description": "Author name and role."
+        },
+        "adminPresidentPhones": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 5) of admin/president E.164 phone numbers."
+        },
+        "officialPhones": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 10) of official E.164 phone numbers."
+        },
+        "audiencePhones": {
+          "type": "string",
+          "description": "Denormalized bounded list (max 50) of member E.164 phone numbers allowed to read notices."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when notice was published."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when notice was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "title",
+        "body",
+        "noticeDate",
+        "priority",
+        "author",
+        "adminPresidentPhones",
+        "officialPhones",
+        "audiencePhones",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-scoped user profile and active workspace preference."
+    },
+    "/somitis/{somitiId}": {
+      "schema": { "$ref": "#/entities/Somiti" },
+      "description": "Somiti configuration, branding, and bounded phone-based role lists."
+    },
+    "/somitis/{somitiId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SomitiMember" },
+      "description": "Somiti members directory with PII protected by role and linkedPhone."
+    },
+    "/somitis/{somitiId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SomitiPayment" },
+      "description": "Somiti contribution payments scoped to officials and the owning member."
+    },
+    "/somitis/{somitiId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/SomitiNotice" },
+      "description": "Somiti notices readable by society members and editable by admin/president."
+    }
+  }
+}

@@ -1,0 +1,392 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function hasPhone() {
+      return isSignedIn() && request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8;
+    }
+    function userPhone() {
+      return request.auth.token.phone_number;
+    }
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.uid == 'wGLIDOmXnpSytEtlqRkvxkoJSHV2';
+    }
+    function isWorkspaceOwner(somitiId) {
+      return isSignedIn() && somitiId == ('ws_' + request.auth.uid);
+    }
+    function isAllowedSomitiId(somitiId) {
+      return somitiId == 'bondhu_mohol' || isWorkspaceOwner(somitiId);
+    }
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+    function isBoundedPhoneList(list, maxLen) {
+      return list is list && list.size() <= maxLen && (list.size() == 0 || list[0] is string);
+    }
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUserProfile(data) {
+      return isBoundedString(data.userId, 1, 128) &&
+             isBoundedString(data.phoneNumber, 0, 40) &&
+             isBoundedString(data.displayName, 1, 100) &&
+             isBoundedString(data.activeSomitiId, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSomiti(data) {
+      return isBoundedString(data.ownerUid, 1, 128) &&
+             isBoundedString(data.committeeName, 1, 100) &&
+             isBoundedString(data.tagline, 0, 200) &&
+             data.defaultMonthlyFee is int && data.defaultMonthlyFee >= 0 && data.defaultMonthlyFee <= 10000000 &&
+             isBoundedString(data.tickerBanner, 0, 400) &&
+             isBoundedPhoneList(data.adminPresidentPhones, 5) &&
+             isBoundedPhoneList(data.officialPhones, 10) &&
+             isBoundedPhoneList(data.memberPhones, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMember(data) {
+      return isBoundedString(data.ownerUid, 1, 128) &&
+             isBoundedString(data.memberCode, 1, 32) &&
+             isBoundedString(data.name, 1, 100) &&
+             isBoundedString(data.phone, 3, 30) &&
+             (!('linkedPhone' in data) || isBoundedString(data.linkedPhone, 8, 30)) &&
+             data.role in ['admin', 'president', 'cashier', 'member'] &&
+             data.status in ['approved', 'inactive'] &&
+             data.monthlyFee is int && data.monthlyFee >= 0 && data.monthlyFee <= 10000000 &&
+             data.totalExpected is int && data.totalExpected >= 0 && data.totalExpected <= 100000000 &&
+             isBoundedString(data.address, 0, 200) &&
+             isBoundedPhoneList(data.adminPresidentPhones, 5) &&
+             isBoundedPhoneList(data.officialPhones, 10) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPayment(data) {
+      return isBoundedString(data.ownerUid, 1, 128) &&
+             isBoundedString(data.receiptCode, 1, 32) &&
+             isBoundedString(data.memberId, 1, 128) &&
+             isBoundedString(data.memberName, 1, 100) &&
+             (!('memberLinkedPhone' in data) || isBoundedString(data.memberLinkedPhone, 8, 30)) &&
+             data.amount is int && data.amount > 0 && data.amount <= 10000000 &&
+             isBoundedString(data.monthLabel, 1, 100) &&
+             isBoundedString(data.method, 1, 60) &&
+             isBoundedString(data.paymentDate, 4, 30) &&
+             isBoundedString(data.note, 0, 200) &&
+             isBoundedString(data.collector, 1, 120) &&
+             isBoundedPhoneList(data.adminPresidentPhones, 5) &&
+             isBoundedPhoneList(data.officialPhones, 10) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNotice(data) {
+      return isBoundedString(data.ownerUid, 1, 128) &&
+             isBoundedString(data.title, 1, 150) &&
+             isBoundedString(data.body, 1, 1500) &&
+             isBoundedString(data.noticeDate, 4, 30) &&
+             data.priority in ['normal', 'urgent'] &&
+             isBoundedString(data.author, 1, 120) &&
+             isBoundedPhoneList(data.adminPresidentPhones, 5) &&
+             isBoundedPhoneList(data.officialPhones, 10) &&
+             isBoundedPhoneList(data.audiencePhones, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // ==================== /users/{userId} ====================
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'phoneNumber', 'displayName', 'activeSomitiId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'phoneNumber', 'displayName', 'activeSomitiId', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['phoneNumber', 'displayName', 'activeSomitiId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // ==================== /somitis/{somitiId} ====================
+    match /somitis/{somitiId} {
+      allow get: if isSignedIn() &&
+                    isValidId(somitiId) &&
+                    isAllowedSomitiId(somitiId) && (
+                      isWorkspaceOwner(somitiId) ||
+                      isBootstrappedAdmin() ||
+                      existing().ownerUid == request.auth.uid ||
+                      (hasPhone() && (
+                        userPhone() in existing().officialPhones ||
+                        userPhone() in existing().memberPhones
+                      ))
+                    );
+
+      allow list: if isSignedIn() && (
+        isBootstrappedAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        (hasPhone() && (
+          userPhone() in existing().officialPhones ||
+          userPhone() in existing().memberPhones
+        ))
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(somitiId) &&
+                       isAllowedSomitiId(somitiId) &&
+                       (isWorkspaceOwner(somitiId) || (somitiId == 'bondhu_mohol' && isBootstrappedAdmin())) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerUid', 'committeeName', 'tagline', 'defaultMonthlyFee', 'tickerBanner', 'adminPresidentPhones', 'officialPhones', 'memberPhones', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'committeeName', 'tagline', 'defaultMonthlyFee', 'tickerBanner', 'adminPresidentPhones', 'officialPhones', 'memberPhones', 'createdAt', 'updatedAt']) &&
+                       isValidSomiti(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(somitiId) &&
+                       isAllowedSomitiId(somitiId) &&
+                       isValidSomiti(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isWorkspaceOwner(somitiId) ||
+                         isBootstrappedAdmin() ||
+                         (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                       ) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'committeeName', 'tagline', 'defaultMonthlyFee', 'tickerBanner',
+                         'adminPresidentPhones', 'officialPhones', 'memberPhones', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(somitiId) &&
+                       (isWorkspaceOwner(somitiId) || (somitiId == 'bondhu_mohol' && isBootstrappedAdmin()));
+
+      // ---------- /somitis/{somitiId}/members/{memberId} ----------
+      match /members/{memberId} {
+        allow get: if isSignedIn() &&
+                      isValidId(somitiId) &&
+                      isValidId(memberId) &&
+                      isAllowedSomitiId(somitiId) && (
+                        isWorkspaceOwner(somitiId) ||
+                        isBootstrappedAdmin() ||
+                        existing().ownerUid == request.auth.uid ||
+                        (hasPhone() && userPhone() in existing().officialPhones) ||
+                        (hasPhone() && ('linkedPhone' in existing()) && existing().linkedPhone == userPhone())
+                      );
+
+        allow list: if isSignedIn() &&
+                       isAllowedSomitiId(somitiId) && (
+                         isWorkspaceOwner(somitiId) ||
+                         isBootstrappedAdmin() ||
+                         existing().ownerUid == request.auth.uid ||
+                         (hasPhone() && userPhone() in existing().officialPhones) ||
+                         (hasPhone() && ('linkedPhone' in existing()) && existing().linkedPhone == userPhone())
+                       );
+
+        allow create: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(memberId) &&
+                         isAllowedSomitiId(somitiId) &&
+                         (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in incoming().adminPresidentPhones &&
+                            exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
+                            userPhone() in get(/databases/$(database)/documents/somitis/$(somitiId)).data.adminPresidentPhones)
+                         ) &&
+                         incoming().keys().hasAll(['ownerUid', 'memberCode', 'name', 'phone', 'role', 'status', 'monthlyFee', 'totalExpected', 'address', 'adminPresidentPhones', 'officialPhones', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'memberCode', 'name', 'phone', 'linkedPhone', 'role', 'status', 'monthlyFee', 'totalExpected', 'address', 'adminPresidentPhones', 'officialPhones', 'createdAt', 'updatedAt']) &&
+                         isValidMember(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(memberId) &&
+                         isAllowedSomitiId(somitiId) &&
+                         isValidMember(incoming()) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                         ) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'memberCode', 'name', 'phone', 'linkedPhone', 'role', 'status',
+                           'monthlyFee', 'totalExpected', 'address', 'adminPresidentPhones', 'officialPhones', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(memberId) &&
+                         isAllowedSomitiId(somitiId) && (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                         );
+      }
+
+      // ---------- /somitis/{somitiId}/payments/{paymentId} ----------
+      match /payments/{paymentId} {
+        allow get: if isSignedIn() &&
+                      isValidId(somitiId) &&
+                      isValidId(paymentId) &&
+                      isAllowedSomitiId(somitiId) && (
+                        isWorkspaceOwner(somitiId) ||
+                        isBootstrappedAdmin() ||
+                        existing().ownerUid == request.auth.uid ||
+                        (hasPhone() && userPhone() in existing().officialPhones) ||
+                        (hasPhone() && ('memberLinkedPhone' in existing()) && existing().memberLinkedPhone == userPhone())
+                      );
+
+        allow list: if isSignedIn() &&
+                       isAllowedSomitiId(somitiId) && (
+                         isWorkspaceOwner(somitiId) ||
+                         isBootstrappedAdmin() ||
+                         existing().ownerUid == request.auth.uid ||
+                         (hasPhone() && userPhone() in existing().officialPhones) ||
+                         (hasPhone() && ('memberLinkedPhone' in existing()) && existing().memberLinkedPhone == userPhone())
+                       );
+
+        allow create: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(paymentId) &&
+                         isAllowedSomitiId(somitiId) &&
+                         (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in incoming().officialPhones &&
+                            exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
+                            userPhone() in get(/databases/$(database)/documents/somitis/$(somitiId)).data.officialPhones)
+                         ) &&
+                         incoming().keys().hasAll(['ownerUid', 'receiptCode', 'memberId', 'memberName', 'amount', 'monthLabel', 'method', 'paymentDate', 'note', 'collector', 'adminPresidentPhones', 'officialPhones', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'receiptCode', 'memberId', 'memberName', 'memberLinkedPhone', 'amount', 'monthLabel', 'method', 'paymentDate', 'note', 'collector', 'adminPresidentPhones', 'officialPhones', 'createdAt', 'updatedAt']) &&
+                         isValidPayment(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(paymentId) &&
+                         isAllowedSomitiId(somitiId) &&
+                         isValidPayment(incoming()) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in existing().officialPhones)
+                         ) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'receiptCode', 'memberId', 'memberName', 'memberLinkedPhone',
+                           'amount', 'monthLabel', 'method', 'paymentDate', 'note', 'collector',
+                           'adminPresidentPhones', 'officialPhones', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(paymentId) &&
+                         isAllowedSomitiId(somitiId) && (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                         );
+      }
+
+      // ---------- /somitis/{somitiId}/notices/{noticeId} ----------
+      match /notices/{noticeId} {
+        allow get: if isSignedIn() &&
+                      isValidId(somitiId) &&
+                      isValidId(noticeId) &&
+                      isAllowedSomitiId(somitiId) && (
+                        isWorkspaceOwner(somitiId) ||
+                        isBootstrappedAdmin() ||
+                        existing().ownerUid == request.auth.uid ||
+                        (hasPhone() && (
+                          userPhone() in existing().officialPhones ||
+                          userPhone() in existing().audiencePhones
+                        ))
+                      );
+
+        allow list: if isSignedIn() &&
+                       isAllowedSomitiId(somitiId) && (
+                         isWorkspaceOwner(somitiId) ||
+                         isBootstrappedAdmin() ||
+                         existing().ownerUid == request.auth.uid ||
+                         (hasPhone() && (
+                           userPhone() in existing().officialPhones ||
+                           userPhone() in existing().audiencePhones
+                         ))
+                       );
+
+        allow create: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(noticeId) &&
+                         isAllowedSomitiId(somitiId) &&
+                         (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in incoming().adminPresidentPhones &&
+                            exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
+                            userPhone() in get(/databases/$(database)/documents/somitis/$(somitiId)).data.adminPresidentPhones)
+                         ) &&
+                         incoming().keys().hasAll(['ownerUid', 'title', 'body', 'noticeDate', 'priority', 'author', 'adminPresidentPhones', 'officialPhones', 'audiencePhones', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'title', 'body', 'noticeDate', 'priority', 'author', 'adminPresidentPhones', 'officialPhones', 'audiencePhones', 'createdAt', 'updatedAt']) &&
+                         isValidNotice(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(noticeId) &&
+                         isAllowedSomitiId(somitiId) &&
+                         isValidNotice(incoming()) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                         ) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'body', 'noticeDate', 'priority', 'author',
+                           'adminPresidentPhones', 'officialPhones', 'audiencePhones', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(somitiId) &&
+                         isValidId(noticeId) &&
+                         isAllowedSomitiId(somitiId) && (
+                           isWorkspaceOwner(somitiId) ||
+                           isBootstrappedAdmin() ||
+                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                         );
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "বন্ধু মহল",
+  "description": "ভবিষ্যৎ সঞ্চয় বন্ধু মহল সমিতি - সদস্য, চাঁদা, রশিদ ও নোটিশ ব্যবস্থাপনা অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
