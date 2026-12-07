@@ -43,13 +43,23 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256" || true
 
+      - name: Restore google-services.json if provided
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ ! -f app/google-services.json ] && [ -f google-services.json ]; then
+            cp google-services.json app/google-services.json
+          fi
+
       - name: Verify google-services.json OAuth config
         run: |
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json (must be inside app/ folder, not repo root)."
+            echo "::error::Missing app/google-services.json. Add GitHub Secret GOOGLE_SERVICES_JSON or place google-services.json inside app/ folder."
             exit 1
           fi
-          python3 -c 'import json, sys; d = json.load(open("app/google-services.json")); t = [c.get("client_type") for cl in d.get("client", []) for c in cl.get("oauth_client", [])]; sys.exit(0 if 3 in t else "::error::app/google-services.json has empty oauth_client (missing client_type 3). Copy app/google-services.json from AI Studio or re-download from Firebase Console after enabling Google Sign-In.")'
+          python3 -c 'import json, sys; d = json.load(open("app/google-services.json")); t = [c.get("client_type") for cl in d.get("client", []) for c in cl.get("oauth_client", [])]; sys.exit(0 if 3 in t else "::error::app/google-services.json has empty oauth_client (missing client_type 3). Copy app/google-services.json from AI Studio.")'
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-configuration-cache
