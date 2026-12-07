@@ -1,6 +1,6 @@
 name: Build Android APK
 
-on:
+  on:
   push:
   workflow_dispatch:
 
