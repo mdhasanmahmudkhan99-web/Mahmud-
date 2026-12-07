@@ -1,49 +1,73 @@
-workflow_dispatch:
+name: Build Android APK
 
- permissions:
+on:
+  push:
+  workflow_dispatch:
 
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Prepare debug keystore
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          if [ ! -f debug.keystore ]; then
+            echo "Generating fallback debug keystore"
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256" || true
+
+      - name: Restore google-services.json if provided
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          mkdir -p app
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ ! -f app/google-services.json ] && [ -f google-services.json ]; then
+            cp google-services.json app/google-services.json
+          fi
+
+      - name: Verify google-services.json
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json"
+            exit 1
+          fi
+          python3 -c 'import json; json.load(open("app/google-services.json")); print("Firebase configuration is valid JSON")'
+
+      - name: Build Debug APK
         run: gradle :app:assembleDebug --no-configuration-cache
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
-      with:
-      name: bondhu-mohol-apk
-      path: app/build/outputs/apk/debug/app-debug.apk
-      if-no-files-found: error
-  "project_info": {
-    "project_number": "423783538461",
-    "firebase_url": "https://someti-d523d-default-rtdb.firebaseio.com",
-    "project_id": "someti-d523d",
-    "storage_bucket": "someti-d523d.firebasestorage.app"
-  },
-  "client": [
-    {
-      "client_info": {
-        "mobilesdk_app_id": "1:423783538461:android:453df5e8c1902a88790bf4",
-        "android_client_info": {
-          "package_name": "com.mohol.someti"
-        }
-      },
-      "oauth_client": [
-        {
-          "client_id": "423783538461-m3je9dh8unmjpe4kttcqk74ep4fg7kb6.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.mohol.someti",
-            "certificate_hash": "8e9fd126c4fcf8bc2d7f0af4d3783916723f885c"
-          }
-        },
-        {
-          "client_id": "423783538461-lru6kmvpcv754c85gm0h1bp704j1kd1o.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
-      "api_key": [
-        {
-          "current_key": "AIzaSyBFjU1Tvpj82yGv9ZhSJim22kguKJ2-kgE"
-        }
-      ],
-      "services": {
-        "appinvite_service": {
-          "other_platform_oa
-  
+        with:
+          name: bondhu-mohol-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
