@@ -69,7 +69,54 @@ jobs:
         with:
           name: bondhu-mohol-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          if-no-files-found: {
+  "project_info": {
+    "project_number": "423783538461",
+    "firebase_url": "https://someti-d523d-default-rtdb.firebaseio.com",
+    "project_id": "someti-d523d",
+    "storage_bucket": "someti-d523d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:423783538461:android:453df5e8c1902a88790bf4",
+        "android_client_info": {
+          "package_name": "com.mohol.someti"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "423783538461-m3je9dh8unmjpe4kttcqk74ep4fg7kb6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mohol.someti",
+            "certificate_hash": "8e9fd126c4fcf8bc2d7f0af4d3783916723f885c"
+          }
+        },
+        {
+          "client_id": "423783538461-lru6kmvpcv754c85gm0h1bp704j1kd1o.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBFjU1Tvpj82yGv9ZhSJim22kguKJ2-kgE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "423783538461-j7fvq5hvf3r1qooiuvo2v2p0ujm83ipa.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
 
       - name: Publish APK to GitHub Release
         continue-on-error: true
