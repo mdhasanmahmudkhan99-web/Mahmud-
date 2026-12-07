@@ -1,13 +1,13 @@
 name: Build Android APK
 
-  on:
-  push:
+on:
+ push:
   workflow_dispatch:
 
-  permissions:
+ permissions:
   contents: write
 
-  jobs:
+ jobs:
   build:
       runs-on: ubuntu-latest
       steps:
