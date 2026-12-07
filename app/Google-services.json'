@@ -1,0 +1,21 @@
+// Import the functions you need from the SDKs you need
+import { initializeApp } from "firebase/app";
+// TODO: Add SDKs for Firebase products that you want to use
+// https://firebase.google.com/docs/web/setup#available-libraries
+
+// Your web app's Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIzaSyCHqStq4WtNhtlSl_V2jAiVDYGy9vS1ZQ0",
+  authDomain: "someti-d523d.firebaseapp.com",
+  databaseURL: "https://someti-d523d-default-rtdb.firebaseio.com",
+  projectId: "someti-d523d",
+  storageBucket: "someti-d523d.firebasestorage.app",
+  messagingSenderId: "423783538461",
+  appId: "1:423783538461:web:4461343515553ec2790bf4"
+};
+
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+Note: This option uses the modular JavaScript SDK, which provides reduced SDK size.
+
+Learn more about Firebase for web: Get Started,
