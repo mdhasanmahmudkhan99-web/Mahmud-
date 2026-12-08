@@ -60,7 +60,7 @@ fun friendlyFirestoreMessage(error: Throwable): String {
         FirebaseFirestoreException.Code.PERMISSION_DENIED ->
             "এই কাজটির জন্য আপনার অনুমতি নেই।"
         FirebaseFirestoreException.Code.UNAUTHENTICATED ->
-            "সেশন শেষ হয়েছে। অনুগ্রহ করে পুনরায় ফোন OTP দিয়ে লগইন করুন।"
+            "সেশন শেষ হয়েছে। অনুগ্রহ করে পুনরায় Google অ্যাকাউন্ট দিয়ে লগইন করুন।"
         FirebaseFirestoreException.Code.UNAVAILABLE,
         FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
             "সার্ভার বা ইন্টারনেট সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।"

@@ -61,6 +61,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.ui.theme.CreamCardBorder
@@ -76,10 +77,12 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -94,10 +97,11 @@ fun AuthScreen(
 
     var isBusy by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
+        autoSignInJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = {
@@ -203,6 +207,9 @@ fun AuthScreen(
                             loadingText = if (isCheckingAutoSignIn) "অ্যাকাউন্ট যাচাই হচ্ছে..." else "লগইন হচ্ছে...",
                             enabled = !isBusy,
                             onClick = {
+                                autoSignInJob?.cancel()
+                                autoSignInJob = null
+                                isCheckingAutoSignIn = false
                                 isBusy = true
                                 errorMessage = null
                                 onGoogleSignInClicked(
@@ -422,20 +429,20 @@ private fun attemptAutoSignIn(
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
-) {
+): Job? {
     if (runCatching { Firebase.auth.currentUser }.getOrNull() != null) {
         onAuthSuccess()
-        return
+        return null
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
         onUnauthenticated()
-        return
+        return null
     }
     if (clientId.isBlank()) {
         onUnauthenticated()
-        return
+        return null
     }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
@@ -446,7 +453,7 @@ private fun attemptAutoSignIn(
         .addCredentialOption(googleIdOption)
         .build()
 
-    scope.launch {
+    return scope.launch {
         try {
             val hostContext = context.findActivity() ?: context
             val cred = credentialManager.getCredential(hostContext, request).credential
@@ -524,12 +531,26 @@ private fun onGoogleSignInClicked(
 }
 
 private fun friendlyGoogleAuthError(e: Exception): String {
+    if (e is GetCredentialProviderConfigurationException) {
+        return "এই ফোনে Google Play Services বা Credential Manager আপডেট করা নেই।"
+    }
+    if (e is FirebaseAuthException) {
+        return when (e.errorCode) {
+            "ERROR_OPERATION_NOT_ALLOWED" ->
+                "Firebase Console → Authentication → Sign-in method থেকে Google চালু করা নেই।"
+            "ERROR_USER_DISABLED" ->
+                "এই Google অ্যাকাউন্টটি সাময়িকভাবে নিষ্ক্রিয় করা হয়েছে।"
+            "ERROR_INVALID_CREDENTIAL" ->
+                "Google টোকেন যাচাই করা যায়নি (SHA-1 বা Web Client ID মিলছে না)।"
+            else -> e.localizedMessage ?: "Firebase লগইন ত্রুটি (${e.errorCode})।"
+        }
+    }
     val raw = e.message.orEmpty()
     return when {
         raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
             raw.contains("10:", ignoreCase = true) ||
             raw.contains("28444", ignoreCase = true) ->
-            "Google Sign-In-এ SHA-1 ফিঙ্গারপ্রিন্ট কনফিগারেশন মিলছে না। Firebase Console-এ আপনার APK-র SHA-1 যুক্ত করুন।"
+            "Google Sign-In-এ SHA-1 ফিঙ্গারপ্রিন্ট মিলছে না। GitHub Secret GOOGLE_SERVICES_JSON আপডেট করে পুনরায় Debug APK তৈরি করুন।"
 
         raw.contains("NETWORK", ignoreCase = true) ||
             raw.contains("7:", ignoreCase = true) ->

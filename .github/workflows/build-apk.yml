@@ -38,10 +38,15 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
           fi
           if [ ! -f debug.keystore ]; then
-            echo "Generating fallback debug keystore"
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Missing debug.keystore.base64. Push debug.keystore.base64 from AI Studio so APK SHA-1 matches Firebase."
+            exit 1
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256" || true
+          SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:" | awk '{print $2}')
+          echo "APK Debug SHA1: $SHA1"
+          if [ "$SHA1" != "8E:9F:D1:26:C4:FC:F8:BC:2D:7F:0A:F4:D3:78:39:16:72:3F:88:5C" ]; then
+            echo "::error::debug.keystore SHA1 ($SHA1) does not match registered Firebase SHA1."
+            exit 1
+          fi
 
       - name: Restore google-services.json if provided
         env:
@@ -60,7 +65,7 @@ jobs:
             echo "::error::Missing app/google-services.json"
             exit 1
           fi
-          python3 -c 'import json; json.load(open("app/google-services.json")); print("Firebase configuration is valid JSON")'
+          python3 -c 'import json, sys; d = json.load(open("app/google-services.json")); oauths = [c for cl in d.get("client", []) for c in cl.get("oauth_client", [])]; types = [c.get("client_type") for c in oauths]; hashes = [c.get("android_info", {}).get("certificate_hash", "").lower() for c in oauths]; sys.exit(0 if (3 in types and "8e9fd126c4fcf8bc2d7f0af4d3783916723f885c" in hashes) else "::error::app/google-services.json is outdated (missing client_type 3 or SHA1 8e9fd126c4fcf8bc2d7f0af4d3783916723f885c). Copy the latest app/google-services.json from AI Studio into GitHub Secret GOOGLE_SERVICES_JSON.")'
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-configuration-cache

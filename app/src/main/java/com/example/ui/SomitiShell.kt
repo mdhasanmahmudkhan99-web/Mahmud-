@@ -147,8 +147,9 @@ fun SomitiShell(
         BackHandler { viewModel.selectTab(SomitiTab.DASHBOARD) }
     }
 
-    when (val state = uiState) {
-        SomitiUiState.Loading -> {
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (val state = uiState) {
+            SomitiUiState.Loading -> {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -227,7 +228,6 @@ fun SomitiShell(
                 val useNavigationRail = maxWidth >= 720.dp
 
                 Scaffold(
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
                         SomitiTopHeader(
                             committeeName = state.somiti.committeeName,
@@ -503,6 +503,15 @@ fun SomitiShell(
                 )
             }
         }
+    }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
     }
 }
 
