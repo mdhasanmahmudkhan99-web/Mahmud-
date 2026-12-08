@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,10 +56,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.MemberStatus
 import com.example.data.model.NoticePriority
 import com.example.data.model.Somiti
@@ -299,19 +302,17 @@ private fun GuestPreviewTopHeader(
                 horizontalArrangement = Arrangement.spacedBy(11.dp),
             ) {
                 Surface(
-                    modifier = Modifier.size(42.dp),
-                    shape = RoundedCornerShape(13.dp),
-                    color = GoldAccent,
-                    border = BorderStroke(1.5.dp, GoldLight.copy(alpha = 0.7f)),
+                    modifier = Modifier.size(44.dp),
+                    shape = CircleShape,
+                    color = Color.White,
+                    border = BorderStroke(1.5.dp, GoldLight),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.VerifiedUser,
-                            contentDescription = null,
-                            tint = EmeraldDeep,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
+                    Image(
+                        painter = painterResource(id = R.drawable.somiti_logo),
+                        contentDescription = "সমিতির লোগো",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

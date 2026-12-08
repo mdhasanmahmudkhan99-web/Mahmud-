@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,19 +27,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,14 +45,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -64,14 +63,14 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.example.ui.theme.CreamCardBorder
+import com.example.ui.theme.CreamCardSurface
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.EmeraldSoft
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldDarkText
-import com.example.ui.theme.GoldLight
-import com.example.ui.theme.GoldSoft
+import com.example.ui.theme.ForestBadgeDark
+import com.example.ui.theme.GoogleBlueEnd
+import com.example.ui.theme.GoogleBlueStart
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -115,155 +114,94 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(EmeraldDeep, EmeraldDark, Color(0xFF0A3A2F), Color(0xFF0F172A))
-                )
-            )
-            .drawBehind {
-                drawCircle(
-                    color = GoldAccent.copy(alpha = 0.08f),
-                    radius = size.minDimension * 0.45f,
-                    center = Offset(size.width * 0.88f, size.height * 0.12f),
-                )
-                drawCircle(
-                    color = EmeraldSoft.copy(alpha = 0.05f),
-                    radius = size.minDimension * 0.52f,
-                    center = Offset(size.width * 0.1f, size.height * 0.88f),
-                )
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .imePadding(),
-        contentAlignment = Alignment.Center,
     ) {
+        AuthScenicBackdrop(modifier = Modifier.fillMaxSize())
+
         Column(
             modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 20.dp),
+                .statusBarsPadding()
+                .padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                shadowElevation = 20.dp,
+            // Top Hero Branding Section
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Executive Emerald & Gold Hero Header
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.verticalGradient(colors = listOf(EmeraldDark, EmeraldDeep)))
-                            .drawBehind {
-                                drawCircle(
-                                    color = GoldAccent.copy(alpha = 0.09f),
-                                    radius = size.width * 0.36f,
-                                    center = Offset(size.width * 0.9f, size.height * 0.2f),
-                                )
-                            }
-                            .padding(horizontal = 22.dp, vertical = 26.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(68.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            color = GoldAccent,
-                            border = BorderStroke(2.dp, GoldLight.copy(alpha = 0.7f)),
-                            shadowElevation = 8.dp,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.VerifiedUser,
-                                    contentDescription = "সমিতি সিল",
-                                    tint = EmeraldDeep,
-                                    modifier = Modifier.size(36.dp),
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "ভবিষ্যৎ সঞ্চয় বন্ধু মহল সমিতি",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = "ফুলপুর, ময়মনসিংহ • ❤️ বন্ধুত্বের বন্ধন অটুট থাকুক সারা জীবন ❤️",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = EmeraldSoft,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xCC022C22),
-                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.35f)),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AccountCircle,
-                                    contentDescription = null,
-                                    tint = GoldLight,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "OTP ছাড়াই ১-ট্যাপ Google অ্যাকাউন্ট লগইন",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = GoldLight,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
+                HeroLogoWithLaurel(logoSize = 112.dp)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "ভবিষ্যৎ সঞ্চয় বন্ধু মহল সমিতি",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        shadow = Shadow(
+                            color = EmeraldDeep.copy(alpha = 0.7f),
+                            offset = Offset(0f, 3f),
+                            blurRadius = 8f,
+                        ),
+                    ),
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                HeroGoldSubtitle("একসাথে সঞ্চয়, সবার জন্য নিরাপদ ভবিষ্যৎ")
+            }
 
-                    // Account Sign-In Card Body
+            // Overlapping Floating Badge + Off-White Rounded Auth Card
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 28.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = CreamCardSurface,
+                    border = BorderStroke(1.5.dp, CreamCardBorder),
+                    shadowElevation = 18.dp,
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(22.dp),
+                            .padding(start = 20.dp, end = 20.dp, top = 42.dp, bottom = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Text(
-                            text = "অ্যাকাউন্ট দিয়ে অ্যাপ চালু করুন",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = "আপনার Google অ্যাকাউন্ট দিয়ে\nপ্রবেশ করুন",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = EmeraldDark,
+                            textAlign = TextAlign.Center,
                         )
+
                         Text(
-                            text = "মোবাইল OTP ছাড়াই ফোনে থাকা যেকোনো Google (Gmail) অ্যাকাউন্ট দিয়ে এক ক্লিকে প্রবেশ করুন বা নতুন সমিতি খুলুন।",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "আপনার Google অ্যাকাউন্ট ব্যবহার করে সহজেই সমিতির অ্যাপে প্রবেশ করুন।",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = EmeraldSoft,
-                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                BenefitLine("কোনো SMS বা OTP কোডের অপেক্ষা নেই")
-                                BenefitLine("প্রতিটি ফোনে এক ক্লিকেই নিরাপদ প্রবেশ")
-                                BenefitLine("নতুন সদস্য বা নিজস্ব সমিতি খোলা যাবে সহজেই")
-                            }
+                        AnimatedVisibility(visible = errorMessage != null) {
+                            errorMessage?.let { ErrorBanner(it) }
                         }
 
-                        if (errorMessage != null) {
-                            ErrorBanner(errorMessage!!)
-                        }
+                        Spacer(modifier = Modifier.height(2.dp))
 
-                        Button(
+                        GoogleContinuePillButton(
+                            isLoading = isBusy || isCheckingAutoSignIn,
+                            loadingText = if (isCheckingAutoSignIn) "অ্যাকাউন্ট যাচাই হচ্ছে..." else "লগইন হচ্ছে...",
+                            enabled = !isBusy,
                             onClick = {
                                 isBusy = true
                                 errorMessage = null
@@ -284,80 +222,118 @@ fun AuthScreen(
                                     },
                                 )
                             },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("google_sign_in_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = EmeraldPrimary,
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            if (isBusy || isCheckingAutoSignIn) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.5.dp,
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = if (isCheckingAutoSignIn) "অ্যাকাউন্ট যাচাই হচ্ছে..." else "লগইন হচ্ছে...",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Login,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "নতুন অ্যাকাউন্ট খুলুন / লগইন",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
+                        )
 
-                        OutlinedButton(
+                        GuestBrowsePillButton(
+                            enabled = !isBusy,
                             onClick = onBrowseAsGuest,
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("guest_preview_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Visibility,
-                                contentDescription = null,
-                                tint = EmeraldDark,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "অ্যাকাউন্ট ছাড়াই দেখুন (পরে খুলুন)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = EmeraldDark,
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = GoldSoft,
-                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = "বিঃদ্রঃ নতুন ব্যবহারকারীরা Google অ্যাকাউন্ট দিয়ে নিজের নতুন সমিতি অ্যাকাউন্ট খুলতে পারবেন অথবা অ্যাকাউন্ট ছাড়াই প্রিভিউ দেখতে পারবেন।",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GoldDarkText,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
+                        )
                     }
+                }
+
+                // Floating circular green group badge overlapping top center of the card
+                Surface(
+                    modifier = Modifier.size(60.dp),
+                    shape = CircleShape,
+                    color = ForestBadgeDark,
+                    border = BorderStroke(3.dp, Color.White),
+                    shadowElevation = 10.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = "সদস্য লগইন",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            UnityBottomFooter()
+        }
+    }
+}
+
+@Composable
+private fun GoogleContinuePillButton(
+    isLoading: Boolean,
+    loadingText: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag("google_sign_in_button"),
+        shape = CircleShape,
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+        shadowElevation = 6.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(GoogleBlueStart, GoogleBlueEnd),
+                    )
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isLoading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                    )
+                    Text(
+                        text = loadingText,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GoogleLogoGlyph()
+                    Spacer(modifier = Modifier.width(10.dp))
+                    VerticalDivider(
+                        modifier = Modifier.height(26.dp),
+                        thickness = 1.dp,
+                        color = Color.White.copy(alpha = 0.4f),
+                    )
+                    Text(
+                        text = "Google দিয়ে চালিয়ে যান",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
             }
         }
@@ -365,23 +341,59 @@ fun AuthScreen(
 }
 
 @Composable
-private fun BenefitLine(text: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun GuestBrowsePillButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag("guest_preview_button"),
+        shape = CircleShape,
+        color = CreamCardSurface,
+        border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+        shadowElevation = 2.dp,
     ) {
-        Icon(
-            imageVector = Icons.Filled.CheckCircle,
-            contentDescription = null,
-            tint = EmeraldPrimary,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = EmeraldDeep,
-            fontWeight = FontWeight.Medium,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Visibility,
+                contentDescription = null,
+                tint = EmeraldDark,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            VerticalDivider(
+                modifier = Modifier.height(24.dp),
+                thickness = 1.dp,
+                color = EmeraldPrimary.copy(alpha = 0.45f),
+            )
+            Text(
+                text = "অ্যাকাউন্ট ছাড়া দেখুন",
+                style = MaterialTheme.typography.titleSmall,
+                color = EmeraldDark,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = EmeraldDark,
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 
@@ -398,6 +410,7 @@ private fun ErrorBanner(message: String) {
             color = MaterialTheme.colorScheme.onErrorContainer,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(12.dp),
         )
     }
