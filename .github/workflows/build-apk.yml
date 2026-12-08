@@ -33,18 +33,22 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Prepare debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           fi
-          if [ ! -f debug.keystore ]; then
-            echo "::error::Missing debug.keystore.base64. Push debug.keystore.base64 from AI Studio so APK SHA-1 matches Firebase."
+          if [ ! -f debug.keystore ] || [ ! -s debug.keystore ]; then
+            echo "::error::Missing debug keystore. Add GitHub Secret DEBUG_KEYSTORE_BASE64 using the contents of debug.keystore.base64 from AI Studio."
             exit 1
           fi
           SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:" | awk '{print $2}')
           echo "APK Debug SHA1: $SHA1"
           if [ "$SHA1" != "8E:9F:D1:26:C4:FC:F8:BC:2D:7F:0A:F4:D3:78:39:16:72:3F:88:5C" ]; then
-            echo "::error::debug.keystore SHA1 ($SHA1) does not match registered Firebase SHA1."
+            echo "::error::debug.keystore SHA1 ($SHA1) does not match registered Firebase SHA1 (8E:9F:D1:26:C4:FC:F8:BC:2D:7F:0A:F4:D3:78:39:16:72:3F:88:5C)."
             exit 1
           fi
 
@@ -62,7 +66,7 @@ jobs:
       - name: Verify google-services.json
         run: |
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json"
+            echo "::error::Missing app/google-services.json. Add GitHub Secret GOOGLE_SERVICES_JSON using app/google-services.json from AI Studio."
             exit 1
           fi
           python3 -c 'import json, sys; d = json.load(open("app/google-services.json")); oauths = [c for cl in d.get("client", []) for c in cl.get("oauth_client", [])]; types = [c.get("client_type") for c in oauths]; hashes = [c.get("android_info", {}).get("certificate_hash", "").lower() for c in oauths]; sys.exit(0 if (3 in types and "8e9fd126c4fcf8bc2d7f0af4d3783916723f885c" in hashes) else "::error::app/google-services.json is outdated (missing client_type 3 or SHA1 8e9fd126c4fcf8bc2d7f0af4d3783916723f885c). Copy the latest app/google-services.json from AI Studio into GitHub Secret GOOGLE_SERVICES_JSON.")'
@@ -76,3 +80,11 @@ jobs:
           name: bondhu-mohol-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Release
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: Bondhu Mohol App (Latest APK)
+          files: app/build/outputs/apk/debug/app-debug.apk
