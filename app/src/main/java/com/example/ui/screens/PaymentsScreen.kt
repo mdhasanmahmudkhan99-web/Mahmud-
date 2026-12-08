@@ -76,24 +76,28 @@ fun PaymentsScreen(
     val role = state.effectiveRole
     val canRecord = role.canRecordPayments
     val canDelete = role.canManageMembersAndNotices
+    val currentMember = state.currentMember
 
-    val visiblePayments = if (role == SomitiRole.MEMBER) {
-        val currentMember = state.currentMember
-        if (currentMember != null) {
-            state.payments.filter { it.memberId == currentMember.id || it.memberId == currentMember.memberCode }
-        } else {
-            state.payments
+    val visiblePayments = when {
+        selectedMemberId == "all" -> state.payments
+        selectedMemberId == "mine" && currentMember != null -> state.payments.filter {
+            it.memberId == currentMember.id || it.memberId == currentMember.memberCode
         }
-    } else if (selectedMemberId == "all") {
-        state.payments
-    } else {
-        state.payments.filter { it.memberId == selectedMemberId }
+        else -> {
+            val matchedMember = state.members.firstOrNull { it.id == selectedMemberId }
+            state.payments.filter {
+                it.memberId == selectedMemberId ||
+                    (matchedMember != null && it.memberId == matchedMember.memberCode)
+            }
+        }
     }
 
     val totalAmount = visiblePayments.sumOf { it.amount }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("payments_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -105,7 +109,7 @@ fun PaymentsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (role == SomitiRole.MEMBER) "আমার লেনদেন ও রশিদ" else "চাঁদা ও হিসাব খাতা",
+                        text = "চাঁদা ও হিসাব খাতা",
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
@@ -144,7 +148,7 @@ fun PaymentsScreen(
                 ) {
                     Column {
                         Text(
-                            text = if (role == SomitiRole.MEMBER) "আমার সর্বমোট জমা" else "ফিল্টারকৃত সর্বমোট আদায়",
+                            text = if (selectedMemberId == "all") "সমিতির সর্বমোট আদায়" else "ফিল্টারকৃত সর্বমোট আদায়",
                             style = MaterialTheme.typography.labelMedium,
                             color = EmeraldSoft,
                         )
@@ -171,7 +175,7 @@ fun PaymentsScreen(
             }
         }
 
-        if (role != SomitiRole.MEMBER && state.members.isNotEmpty()) {
+        if (state.members.isNotEmpty()) {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -180,6 +184,15 @@ fun PaymentsScreen(
                             onClick = { onMemberFilterChange("all") },
                             label = { Text("সকল সদস্য") },
                         )
+                    }
+                    if (currentMember != null && role == SomitiRole.MEMBER) {
+                        item {
+                            FilterChip(
+                                selected = selectedMemberId == "mine",
+                                onClick = { onMemberFilterChange("mine") },
+                                label = { Text("আমার জমা") },
+                            )
+                        }
                     }
                     items(state.members, key = { it.id }) { m ->
                         FilterChip(

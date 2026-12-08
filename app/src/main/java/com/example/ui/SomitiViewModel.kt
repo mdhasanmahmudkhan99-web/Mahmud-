@@ -33,9 +33,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class SomitiTab(val labelMember: String, val labelOfficial: String) {
-    DASHBOARD("আমার হিসাব", "ড্যাশবোর্ড"),
-    MEMBERS("সদস্য", "সদস্য তালিকা"),
-    PAYMENTS("আমার লেনদেন", "চাঁদা ও হিসাব"),
+    DASHBOARD("ড্যাশবোর্ড", "ড্যাশবোর্ড"),
+    MEMBERS("সদস্য তালিকা", "সদস্য তালিকা"),
+    PAYMENTS("জমা ও হিসাব", "চাঁদা ও হিসাব"),
     NOTICES("নোটিশ বোর্ড", "নোটিশ"),
     SETTINGS("অ্যাপ কন্ট্রোল", "অ্যাপ কন্ট্রোল"),
 }
@@ -85,6 +85,7 @@ class SomitiViewModel(
     private val _workspaceState = MutableStateFlow<WorkspaceState>(WorkspaceState.Loading)
     private val _previewRoleOverride = MutableStateFlow<SomitiRole?>(null)
     private val _activeTab = MutableStateFlow(SomitiTab.DASHBOARD)
+    private var hasAttemptedPermissionRecovery = false
     val activeTab: StateFlow<SomitiTab> = _activeTab.asStateFlow()
 
     private val _memberSearch = MutableStateFlow("")
@@ -139,6 +140,36 @@ class SomitiViewModel(
         refreshWorkspace()
     }
 
+    private fun isPermissionDeniedError(error: Throwable): Boolean {
+        val firestoreException = generateSequence(error) { it.cause }
+            .filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+            .firstOrNull()
+        return firestoreException?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
+    }
+
+    private fun recoverFromPermissionDenied() {
+        if (hasAttemptedPermissionRecovery) return
+        hasAttemptedPermissionRecovery = true
+        viewModelScope.launch {
+            try {
+                val res = repository.resolveWorkspaceForUser(
+                    uid = currentUid,
+                    rawEmail = currentEmail,
+                    rawPhone = currentPhone,
+                    isEmailVerified = isEmailVerified,
+                    displayName = currentDisplayName,
+                )
+                if (res !is WorkspaceResolution.Ready) {
+                    _workspaceState.value = WorkspaceState.Resolved(res)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep existing Error state from observer if recovery check itself fails
+            }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeReadyWorkspace(
         resolution: WorkspaceResolution.Ready,
@@ -148,6 +179,9 @@ class SomitiViewModel(
         .flatMapLatest { somitiResult ->
             val somitiError = somitiResult.exceptionOrNull()
             if (somitiError != null) {
+                if (isPermissionDeniedError(somitiError)) {
+                    recoverFromPermissionDenied()
+                }
                 return@flatMapLatest flowOf(SomitiUiState.Error(friendlyFirestoreMessage(somitiError)))
             }
             val somiti = somitiResult.getOrNull()
@@ -168,6 +202,9 @@ class SomitiViewModel(
             combine(membersFlow, paymentsFlow, noticesFlow, _previewRoleOverride) { mRes, pRes, nRes, previewOverride ->
                 val firstErr = mRes.exceptionOrNull() ?: pRes.exceptionOrNull() ?: nRes.exceptionOrNull()
                 if (firstErr != null) {
+                    if (isPermissionDeniedError(firstErr)) {
+                        recoverFromPermissionDenied()
+                    }
                     return@combine SomitiUiState.Error(friendlyFirestoreMessage(firstErr))
                 }
 
@@ -213,6 +250,7 @@ class SomitiViewModel(
         }
 
     fun refreshWorkspace() {
+        hasAttemptedPermissionRecovery = false
         viewModelScope.launch {
             _workspaceState.value = WorkspaceState.Loading
             try {

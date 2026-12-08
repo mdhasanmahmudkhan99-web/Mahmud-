@@ -133,6 +133,45 @@ test("UserProfile: Super Admin gets super_admin role; others restricted to membe
     })
   );
 
+  // Legacy malformed /users/{uid} doc missing userId and createdAt can be safely repaired
+  const LEGACY_REPAIR_UID = "legacy_repair_uid";
+  const LEGACY_REPAIR_EMAIL = "legacyrepair@gmail.com";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(LEGACY_REPAIR_UID).set({
+      email: LEGACY_REPAIR_EMAIL,
+      phoneNumber: "",
+      displayName: "Legacy User",
+      activeSomitiId: "ws_" + LEGACY_REPAIR_UID,
+      role: "admin",
+    });
+  });
+  const legacyRepairDb = emailCtx(LEGACY_REPAIR_UID, LEGACY_REPAIR_EMAIL, true);
+  await assertSucceeds(
+    legacyRepairDb.collection("users").doc(LEGACY_REPAIR_UID).set({
+      userId: LEGACY_REPAIR_UID,
+      email: LEGACY_REPAIR_EMAIL,
+      phoneNumber: "",
+      displayName: "Legacy User",
+      activeSomitiId: "bondhu_mohol",
+      role: "member",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  // Still cannot repair into super_admin or admin
+  await assertFails(
+    legacyRepairDb.collection("users").doc(LEGACY_REPAIR_UID).set({
+      userId: LEGACY_REPAIR_UID,
+      email: LEGACY_REPAIR_EMAIL,
+      phoneNumber: "",
+      displayName: "Legacy User",
+      activeSomitiId: "bondhu_mohol",
+      role: "super_admin",
+      createdAt: ts,
+      updatedAt: pastDate(1000),
+    })
+  );
+
   // Ordinary user cannot self-assign role: super_admin or admin
   await assertFails(
     strangerDb.collection("users").doc(STRANGER_UID).set({
@@ -221,6 +260,292 @@ test("Sole Super Admin identity requires BOTH exact UID and verified Gmail", asy
       ownerUid: STRANGER_UID,
     })
   );
+});
+
+test("Multi-account isolation: Super Admin + 2 Approved Members read full Somiti data; Pending & Suspended isolated", async () => {
+  const ts = pastDate(20000);
+  const superAdminDb = emailCtx(SUPER_ADMIN_UID, SUPER_ADMIN_EMAIL, true);
+  const member1Db = emailCtx("member1_uid", MEMBER_EMAIL, true);
+  const member2Db = emailCtx("member2_uid", OTHER_MEMBER_EMAIL, true);
+  const pendingDb = emailCtx("pending_uid", "pending@gmail.com", true);
+  const suspendedDb = emailCtx("suspended_uid", "suspended@gmail.com", true);
+  const unverifiedMember1Db = emailCtx("member1_uid", MEMBER_EMAIL, false);
+
+  const acl = {
+    adminPresidentPhones: [SUPER_ADMIN_PHONE, PRESIDENT_PHONE],
+    officialPhones: [SUPER_ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE],
+    memberPhones: [SUPER_ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE, MEMBER_PHONE, OTHER_MEMBER_PHONE],
+    adminPresidentEmails: [SUPER_ADMIN_EMAIL, PRESIDENT_EMAIL],
+    officialEmails: [SUPER_ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL],
+    // Note: suspended@gmail.com and pending@gmail.com are NOT in memberEmails
+    memberEmails: [SUPER_ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL, MEMBER_EMAIL, OTHER_MEMBER_EMAIL],
+  };
+
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").set({
+      ownerUid: SUPER_ADMIN_UID,
+      committeeName: "ভবিষ্যৎ সঞ্চয় বন্ধু মহল সমিতি",
+      tagline: "ফুলপুর, ময়মনসিংহ",
+      defaultMonthlyFee: 500,
+      tickerBanner: "মাসিক সভা শুক্রবার",
+      ...acl,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin creates Admin, Approved Member 1, Approved Member 2, and Suspended Member
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-100").set({
+      ownerUid: SUPER_ADMIN_UID,
+      memberCode: "ADMIN-01",
+      name: "সুপার অ্যাডমিন",
+      phone: "01700000000",
+      linkedPhone: SUPER_ADMIN_PHONE,
+      email: SUPER_ADMIN_EMAIL,
+      linkedEmail: SUPER_ADMIN_EMAIL,
+      role: "admin",
+      status: "approved",
+      monthlyFee: 500,
+      totalExpected: 6000,
+      address: "ফুলপুর",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-103").set({
+      ownerUid: SUPER_ADMIN_UID,
+      memberCode: "M-103",
+      name: "মোঃ সাইফুল ইসলাম",
+      phone: "01733333333",
+      linkedPhone: MEMBER_PHONE,
+      email: MEMBER_EMAIL,
+      linkedEmail: MEMBER_EMAIL,
+      role: "member",
+      status: "approved",
+      monthlyFee: 500,
+      totalExpected: 6000,
+      address: "মিরপুর",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-104").set({
+      ownerUid: SUPER_ADMIN_UID,
+      memberCode: "M-104",
+      name: "ডাঃ মাহমুদুল হাসান",
+      phone: "01744444444",
+      linkedPhone: OTHER_MEMBER_PHONE,
+      email: OTHER_MEMBER_EMAIL,
+      linkedEmail: OTHER_MEMBER_EMAIL,
+      role: "member",
+      status: "approved",
+      monthlyFee: 1000,
+      totalExpected: 12000,
+      address: "ধানমন্ডি",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-SUSPENDED").set({
+      ownerUid: SUPER_ADMIN_UID,
+      memberCode: "M-901",
+      name: "স্থগিত সদস্য",
+      phone: "01799990000",
+      linkedPhone: "+8801799990000",
+      email: "suspended@gmail.com",
+      linkedEmail: "suspended@gmail.com",
+      role: "member",
+      status: "inactive",
+      monthlyFee: 500,
+      totalExpected: 6000,
+      address: "ঢাকা",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin creates a payment WITHOUT memberLinkedEmail and a notice WITHOUT member2 in audienceEmails
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").collection("payments").doc("TRX-LEGACY").set({
+      ownerUid: SUPER_ADMIN_UID,
+      receiptCode: "TRX-LEGACY",
+      memberId: "M-100",
+      memberName: "সুপার অ্যাডমিন",
+      amount: 5000,
+      monthLabel: "জানুয়ারি - অক্টোবর ২০২৬",
+      method: "নগদ (Cash)",
+      paymentDate: "2026-10-12",
+      note: "অফলাইন জমা",
+      collector: "সুপার অ্যাডমিন",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").collection("notices").doc("N-101").set({
+      ownerUid: SUPER_ADMIN_UID,
+      title: "বার্ষিক সাধারণ সভা",
+      body: "আগামী শুক্রবার সভা অনুষ্ঠিত হবে।",
+      noticeDate: "2026-12-01",
+      priority: "urgent",
+      author: "সুপার অ্যাডমিন",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      audiencePhones: [],
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      audienceEmails: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // BOTH Approved Member 1 AND Approved Member 2 can query Somiti, full member directory, full payments, full notices
+  for (const [mDb, mEmail] of [
+    [member1Db, MEMBER_EMAIL],
+    [member2Db, OTHER_MEMBER_EMAIL],
+  ]) {
+    await assertSucceeds(
+      mDb.collection("somitis").where("memberEmails", "array-contains", mEmail).get()
+    );
+    await assertSucceeds(mDb.collection("somitis").doc("bondhu_mohol").get());
+    const membersSnap = await assertSucceeds(
+      mDb.collection("somitis").doc("bondhu_mohol").collection("members").get()
+    );
+    if (membersSnap.size < 4) {
+      throw new Error(`Expected >=4 members visible to ${mEmail}, got ${membersSnap.size}`);
+    }
+    const paymentsSnap = await assertSucceeds(
+      mDb.collection("somitis").doc("bondhu_mohol").collection("payments").get()
+    );
+    if (paymentsSnap.size !== 1) {
+      throw new Error(`Expected 1 payment visible to ${mEmail}, got ${paymentsSnap.size}`);
+    }
+    const noticesSnap = await assertSucceeds(
+      mDb.collection("somitis").doc("bondhu_mohol").collection("notices").get()
+    );
+    if (noticesSnap.size !== 1) {
+      throw new Error(`Expected 1 notice visible to ${mEmail}, got ${noticesSnap.size}`);
+    }
+    // Strict read-only: ordinary approved members CANNOT write anything in Somiti
+    await assertFails(
+      mDb.collection("somitis").doc("bondhu_mohol").update({
+        tickerBanner: "Hacked",
+        updatedAt: pastDate(1000),
+      })
+    );
+    await assertFails(
+      mDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-103").update({
+        role: "admin",
+        updatedAt: pastDate(1000),
+      })
+    );
+    await assertFails(
+      mDb.collection("somitis").doc("bondhu_mohol").collection("payments").doc("TRX-FAKE").set({
+        ownerUid: SUPER_ADMIN_UID,
+        receiptCode: "TRX-FAKE",
+        memberId: "M-103",
+        memberName: "Fake",
+        amount: 500,
+        monthLabel: "Dec",
+        method: "Cash",
+        paymentDate: "2026-12-01",
+        note: "",
+        collector: "Member",
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+    await assertFails(
+      mDb.collection("somitis").doc("bondhu_mohol").collection("notices").doc("N-101").delete()
+    );
+  }
+
+  // Super Admin adds new payment & notice -> BOTH approved members immediately read updated collection
+  await assertSucceeds(
+    superAdminDb.collection("somitis").doc("bondhu_mohol").collection("payments").doc("TRX-NEW").set({
+      ownerUid: SUPER_ADMIN_UID,
+      receiptCode: "TRX-NEW",
+      memberId: "M-104",
+      memberName: "ডাঃ মাহমুদুল হাসান",
+      memberLinkedEmail: OTHER_MEMBER_EMAIL,
+      amount: 1000,
+      monthLabel: "ডিসেম্বর ২০২৬",
+      method: "বিকাশ (bKash)",
+      paymentDate: "2026-12-08",
+      note: "মাসিক চাঁদা",
+      collector: "সুপার অ্যাডমিন",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  const m1UpdatedPayments = await assertSucceeds(
+    member1Db.collection("somitis").doc("bondhu_mohol").collection("payments").get()
+  );
+  if (m1UpdatedPayments.size !== 2) {
+    throw new Error(`Expected 2 payments for member1 after Admin update, got ${m1UpdatedPayments.size}`);
+  }
+
+  // Pending user CANNOT read somiti, full members, other members, payments, or notices
+  await assertSucceeds(
+    pendingDb.collection("somitis").doc("bondhu_mohol").collection("members")
+      .where("linkedEmail", "==", "pending@gmail.com").get()
+  );
+  await assertFails(pendingDb.collection("somitis").doc("bondhu_mohol").get());
+  await assertFails(pendingDb.collection("somitis").doc("bondhu_mohol").collection("members").get());
+  await assertFails(pendingDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-103").get());
+  await assertFails(pendingDb.collection("somitis").doc("bondhu_mohol").collection("payments").get());
+  await assertFails(pendingDb.collection("somitis").doc("bondhu_mohol").collection("notices").get());
+
+  // Suspended user can ONLY read own linkedEmail doc to detect suspension; denied all other docs
+  await assertSucceeds(
+    suspendedDb.collection("somitis").doc("bondhu_mohol").collection("members")
+      .where("linkedEmail", "==", "suspended@gmail.com").get()
+  );
+  await assertFails(suspendedDb.collection("somitis").doc("bondhu_mohol").get());
+  await assertFails(suspendedDb.collection("somitis").doc("bondhu_mohol").collection("members").get());
+  await assertFails(suspendedDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-103").get());
+  await assertFails(suspendedDb.collection("somitis").doc("bondhu_mohol").collection("payments").get());
+  await assertFails(suspendedDb.collection("somitis").doc("bondhu_mohol").collection("notices").get());
+
+  // Unverified email claim denied even if email matches an approved member
+  await assertFails(unverifiedMember1Db.collection("somitis").doc("bondhu_mohol").get());
+  await assertFails(unverifiedMember1Db.collection("somitis").doc("bondhu_mohol").collection("members").get());
+  await assertFails(unverifiedMember1Db.collection("somitis").doc("bondhu_mohol").collection("payments").get());
 });
 
 test("RBAC, anti-escalation, Super Admin protection, and legacy repair", async () => {
@@ -528,13 +853,12 @@ test("RBAC, anti-escalation, Super Admin protection, and legacy repair", async (
       })
   );
 
-  // Ordinary member can read own records, cannot read others, cannot escalate, unverified email denied
+  // Approved ordinary member can read dashboard, members, payments, notices; unverified denied; future timestamps denied
   await assertSucceeds(
     memberDb
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("members")
-      .where("linkedEmail", "==", MEMBER_EMAIL)
       .get()
   );
   await assertSucceeds(
@@ -542,7 +866,6 @@ test("RBAC, anti-escalation, Super Admin protection, and legacy repair", async (
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("payments")
-      .where("memberLinkedEmail", "==", MEMBER_EMAIL)
       .get()
   );
   await assertSucceeds(
@@ -550,7 +873,6 @@ test("RBAC, anti-escalation, Super Admin protection, and legacy repair", async (
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("notices")
-      .where("audienceEmails", "array-contains", MEMBER_EMAIL)
       .get()
   );
   await assertFails(
@@ -559,14 +881,6 @@ test("RBAC, anti-escalation, Super Admin protection, and legacy repair", async (
       .doc("bondhu_mohol")
       .collection("members")
       .where("linkedEmail", "==", MEMBER_EMAIL)
-      .get()
-  );
-  await assertFails(
-    memberDb
-      .collection("somitis")
-      .doc("bondhu_mohol")
-      .collection("members")
-      .doc("M-100")
       .get()
   );
   await assertFails(

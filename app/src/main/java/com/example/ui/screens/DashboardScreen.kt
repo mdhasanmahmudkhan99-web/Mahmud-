@@ -59,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.MemberStatus
 import com.example.data.model.NoticePriority
-import com.example.data.model.SomitiMember
 import com.example.data.model.SomitiNotice
 import com.example.data.model.SomitiPayment
 import com.example.data.model.SomitiRole
@@ -92,16 +91,7 @@ fun DashboardScreen(
     onOpenReceipt: (SomitiPayment) -> Unit,
 ) {
     val role = state.effectiveRole
-    if (role == SomitiRole.MEMBER) {
-        MemberPersonalDashboard(
-            state = state,
-            currentUserName = currentUserName,
-            onViewAllPayments = onViewAllPayments,
-            onViewAllNotices = onViewAllNotices,
-            onOpenReceipt = onOpenReceipt,
-        )
-        return
-    }
+    val currentMember = state.currentMember
 
     val totalFund = state.payments.sumOf { it.amount }
     val totalExpected = state.members.sumOf { it.totalExpected }
@@ -241,6 +231,74 @@ fun DashboardScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("নতুন সদস্য", style = MaterialTheme.typography.labelLarge)
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (role == SomitiRole.MEMBER && currentMember != null) {
+            item {
+                val myPayments = state.payments.filter {
+                    it.memberId == currentMember.id || it.memberId == currentMember.memberCode
+                }
+                val myPaid = myPayments.sumOf { it.amount }
+                val myExpected = currentMember.totalExpected
+                val myDue = (myExpected - myPaid).coerceAtLeast(0L)
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "আমার ব্যক্তিগত সঞ্চয় ও বকেয়া",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = EmeraldSoft,
+                            ) {
+                                Text(
+                                    text = "আইডি: ${currentMember.memberCode}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldDark,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            StatSummaryCard(
+                                label = "আমার মোট জমা",
+                                value = formatTaka(myPaid),
+                                subtitle = "${toBengaliDigits(myPayments.size.toString())} টি রশিদ",
+                                valueColor = EmeraldPrimary,
+                                icon = Icons.Filled.AccountBalance,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StatSummaryCard(
+                                label = "আমার বকেয়া",
+                                value = formatTaka(myDue),
+                                subtitle = "ধার্যকৃত: ${formatTaka(myExpected)}",
+                                valueColor = if (myDue > 0) DangerRed else EmeraldPrimary,
+                                icon = Icons.Filled.WarningAmber,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -393,153 +451,6 @@ fun DashboardScreen(
                         )
                     } else {
                         recentPayments.forEachIndexed { index, payment ->
-                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            CompactPaymentRow(payment = payment, onClick = { onOpenReceipt(payment) })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MemberPersonalDashboard(
-    state: SomitiUiState.Ready,
-    currentUserName: String,
-    onViewAllPayments: () -> Unit,
-    onViewAllNotices: () -> Unit,
-    onOpenReceipt: (SomitiPayment) -> Unit,
-) {
-    val member: SomitiMember? = state.currentMember
-    val myPayments = if (member != null) {
-        state.payments.filter { it.memberId == member.id || it.memberId == member.memberCode }
-    } else {
-        state.payments
-    }
-    val paid = myPayments.sumOf { it.amount }
-    val expected = member?.totalExpected ?: state.somiti.defaultMonthlyFee * 12
-    val due = (expected - paid).coerceAtLeast(0L)
-    val latestNotice = state.notices.firstOrNull()
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(EmeraldDeep, EmeraldDark, EmeraldPrimary)))
-                    .drawBehind {
-                        drawCircle(
-                            color = GoldAccent.copy(alpha = 0.11f),
-                            radius = size.width * 0.34f,
-                            center = Offset(size.width * 0.9f, size.height * 0.15f),
-                        )
-                    }
-                    .padding(20.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(
-                        shape = CircleShape,
-                        color = GoldAccent.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
-                    ) {
-                        Text(
-                            text = "সদস্য আইডি: ${member?.memberCode ?: "সক্রিয়"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldLight,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                    Text(
-                        text = "আসসালামু আলাইকুম, ${member?.name ?: currentUserName}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = EmeraldSoft,
-                    )
-                    Column {
-                        Text(
-                            text = "আমার মোট সঞ্চয় জমা",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                        )
-                        Text(
-                            text = formatTaka(paid),
-                            style = MaterialTheme.typography.displaySmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Text(
-                        text = "মোবাইল: ${member?.phone ?: "—"} • মাসিক চাঁদা: ${formatTaka(member?.monthlyFee ?: state.somiti.defaultMonthlyFee)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = EmeraldSoft,
-                    )
-                }
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                StatSummaryCard(
-                    label = "আমার মোট জমা",
-                    value = formatTaka(paid),
-                    subtitle = "${toBengaliDigits(myPayments.size.toString())} টি রশিদ",
-                    valueColor = EmeraldPrimary,
-                    icon = Icons.Filled.AccountBalance,
-                    modifier = Modifier.weight(1f),
-                )
-                StatSummaryCard(
-                    label = "আমার বকেয়া",
-                    value = formatTaka(due),
-                    subtitle = "ধার্যকৃত: ${formatTaka(expected)}",
-                    valueColor = if (due > 0) DangerRed else EmeraldPrimary,
-                    icon = Icons.Filled.WarningAmber,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        if (latestNotice != null) {
-            item {
-                NoticeSpotlightCard(notice = latestNotice, onViewAllNotices = onViewAllNotices)
-            }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("আমার সাম্প্রতিক লেনদেন", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = onViewAllPayments) {
-                            Text("সব দেখুন →")
-                        }
-                    }
-                    if (myPayments.isEmpty()) {
-                        Text(
-                            text = "আপনার কোনো চাঁদা জমার রেকর্ড পাওয়া যায়নি।",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp),
-                        )
-                    } else {
-                        myPayments.take(5).forEachIndexed { index, payment ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             CompactPaymentRow(payment = payment, onClick = { onOpenReceipt(payment) })
                         }

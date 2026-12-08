@@ -142,7 +142,15 @@ class SomitiRepository(private val appContext: Context) {
             }
         }.take(100)
 
+        val signedInUid = Firebase.auth.currentUser?.uid
+        require(signedInUid == null || signedInUid == uid) {
+            "ফায়ারবেস ইউজার আইডি যাচাই করা যায়নি।"
+        }
+
         val profileSnap = userDoc(uid).get().await()
+        val hasValidExistingProfile = profileSnap.exists() &&
+            profileSnap.getString("userId") == uid &&
+            profileSnap.getTimestamp("createdAt") != null
         val callerIsSuperAdmin = isSuperAdmin(uid, normalizedEmail, isEmailVerified)
 
         // 1. Sole Super Admin flow (requires BOTH exact Firebase UID AND verified Gmail)
@@ -171,7 +179,7 @@ class SomitiRepository(private val appContext: Context) {
                 displayName = effectiveDisplayName,
                 activeSomitiId = MAIN_SOMITI_ID,
                 role = SUPER_ADMIN_USER_ROLE,
-                exists = profileSnap.exists(),
+                canUpdateInPlace = hasValidExistingProfile,
             )
             val matchedMember = findMemberByAccount(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone)
             return WorkspaceResolution.Ready(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone, matchedMember)
@@ -185,11 +193,24 @@ class SomitiRepository(private val appContext: Context) {
             displayName = effectiveDisplayName,
             activeSomitiId = MAIN_SOMITI_ID,
             role = DEFAULT_USER_ROLE,
-            exists = profileSnap.exists(),
+            canUpdateInPlace = hasValidExistingProfile,
         )
 
-        // 3. Check if verified Gmail or phone is approved inside bondhu_mohol
-        var isMemberOfMainSomiti = false
+        // 3. Check own member status first (works even for suspended/pending accounts via linkedEmail/linkedPhone rule)
+        val matchedMember = findMemberByAccount(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone)
+            ?.let { member ->
+                if (member.parsedRole == SomitiRole.ADMIN) {
+                    member.copy(role = SomitiRole.MEMBER.wireValue)
+                } else {
+                    member
+                }
+            }
+        if (matchedMember?.parsedStatus == MemberStatus.INACTIVE) {
+            return WorkspaceResolution.Suspended(MAIN_SOMITI_ID, matchedMember.name)
+        }
+
+        // 4. Verify approved membership on bondhu_mohol ACL so subsequent real-time reads never hit PERMISSION_DENIED
+        var isApprovedInMainSomiti = false
         if (isEmailVerified && normalizedEmail.isNotBlank()) {
             val sharedSnap = try {
                 db.collection("somitis")
@@ -203,9 +224,9 @@ class SomitiRepository(private val appContext: Context) {
                 if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) null
                 else throw e
             }
-            isMemberOfMainSomiti = sharedSnap?.documents?.any { it.id == MAIN_SOMITI_ID } == true
+            isApprovedInMainSomiti = sharedSnap?.documents?.any { it.id == MAIN_SOMITI_ID } == true
         }
-        if (!isMemberOfMainSomiti && normalizedPhone.isNotBlank()) {
+        if (!isApprovedInMainSomiti && normalizedPhone.isNotBlank()) {
             val phoneSnap = try {
                 db.collection("somitis")
                     .whereArrayContains("memberPhones", normalizedPhone)
@@ -218,26 +239,14 @@ class SomitiRepository(private val appContext: Context) {
                 if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) null
                 else throw e
             }
-            isMemberOfMainSomiti = phoneSnap?.documents?.any { it.id == MAIN_SOMITI_ID } == true
+            isApprovedInMainSomiti = phoneSnap?.documents?.any { it.id == MAIN_SOMITI_ID } == true
         }
 
-        if (isMemberOfMainSomiti) {
-            val matchedMember = findMemberByAccount(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone)
-                ?.let { member ->
-                    if (member.parsedRole == SomitiRole.ADMIN) {
-                        member.copy(role = SomitiRole.MEMBER.wireValue)
-                    } else {
-                        member
-                    }
-                }
-            return if (matchedMember?.parsedStatus == MemberStatus.INACTIVE) {
-                WorkspaceResolution.Suspended(MAIN_SOMITI_ID, matchedMember.name)
-            } else {
-                WorkspaceResolution.Ready(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone, matchedMember)
-            }
+        if (isApprovedInMainSomiti) {
+            return WorkspaceResolution.Ready(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone, matchedMember)
         }
 
-        // 4. Unapproved Gmail accounts remain default ordinary members awaiting Super Admin approval
+        // 5. Pending/unapproved Gmail accounts remain default ordinary members awaiting Super Admin approval
         return WorkspaceResolution.NeedsOnboarding(
             accountEmail = normalizedEmail.ifBlank { rawEmail.ifBlank { uid } },
             phoneNumber = normalizedPhone,
@@ -269,6 +278,19 @@ class SomitiRepository(private val appContext: Context) {
         awaitClose { registration.remove() }
     }
 
+    private fun isApprovedMemberInSomiti(
+        somiti: Somiti,
+        currentEmail: String,
+        currentPhone: String,
+        isEmailVerified: Boolean,
+    ): Boolean {
+        val verifiedNonSuperEmail = isEmailVerified &&
+            currentEmail.isNotBlank() &&
+            currentEmail != BOOTSTRAPPED_ADMIN_EMAIL
+        return (verifiedNonSuperEmail && (currentEmail in somiti.memberEmails || currentEmail in somiti.officialEmails)) ||
+            (currentPhone.isNotBlank() && (currentPhone in somiti.memberPhones || currentPhone in somiti.officialPhones))
+    }
+
     fun observeMembers(
         somitiId: String,
         somiti: Somiti,
@@ -277,12 +299,11 @@ class SomitiRepository(private val appContext: Context) {
         currentUid: String,
         isEmailVerified: Boolean,
     ): Flow<List<SomitiMember>> = callbackFlow {
-        val isPrivileged = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
-            (isEmailVerified && currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
-            (currentPhone.isNotBlank() && currentPhone in somiti.officialPhones)
+        val canReadAllMembers = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
+            isApprovedMemberInSomiti(somiti, currentEmail, currentPhone, isEmailVerified)
 
         val query = when {
-            isPrivileged -> membersCol(somitiId)
+            canReadAllMembers -> membersCol(somitiId)
             currentEmail.isNotBlank() -> membersCol(somitiId).whereEqualTo("linkedEmail", currentEmail)
             currentPhone.isNotBlank() -> membersCol(somitiId).whereEqualTo("linkedPhone", currentPhone)
             else -> {
@@ -316,14 +337,11 @@ class SomitiRepository(private val appContext: Context) {
         currentUid: String,
         isEmailVerified: Boolean,
     ): Flow<List<SomitiPayment>> = callbackFlow {
-        val isPrivileged = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
-            (isEmailVerified && currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
-            (currentPhone.isNotBlank() && currentPhone in somiti.officialPhones)
+        val canReadAllPayments = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
+            isApprovedMemberInSomiti(somiti, currentEmail, currentPhone, isEmailVerified)
 
         val query = when {
-            isPrivileged -> paymentsCol(somitiId)
-            currentEmail.isNotBlank() -> paymentsCol(somitiId).whereEqualTo("memberLinkedEmail", currentEmail)
-            currentPhone.isNotBlank() -> paymentsCol(somitiId).whereEqualTo("memberLinkedPhone", currentPhone)
+            canReadAllPayments -> paymentsCol(somitiId)
             else -> {
                 trySend(emptyList())
                 awaitClose { }
@@ -355,14 +373,11 @@ class SomitiRepository(private val appContext: Context) {
         currentUid: String,
         isEmailVerified: Boolean,
     ): Flow<List<SomitiNotice>> = callbackFlow {
-        val isPrivileged = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
-            (isEmailVerified && currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
-            (currentPhone.isNotBlank() && currentPhone in somiti.officialPhones)
+        val canReadAllNotices = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
+            isApprovedMemberInSomiti(somiti, currentEmail, currentPhone, isEmailVerified)
 
         val query = when {
-            isPrivileged -> noticesCol(somitiId)
-            currentEmail.isNotBlank() -> noticesCol(somitiId).whereArrayContains("audienceEmails", currentEmail)
-            currentPhone.isNotBlank() -> noticesCol(somitiId).whereArrayContains("audiencePhones", currentPhone)
+            canReadAllNotices -> noticesCol(somitiId)
             else -> {
                 trySend(emptyList())
                 awaitClose { }
@@ -861,9 +876,9 @@ class SomitiRepository(private val appContext: Context) {
         displayName: String,
         activeSomitiId: String,
         role: String,
-        exists: Boolean,
+        canUpdateInPlace: Boolean,
     ) {
-        if (!exists) {
+        if (!canUpdateInPlace) {
             userDoc(uid).set(
                 mapOf(
                     "userId" to uid,
@@ -1330,23 +1345,18 @@ class SomitiRepository(private val appContext: Context) {
             .filter { it.parsedRole == SomitiRole.ADMIN || it.parsedRole == SomitiRole.PRESIDENT }
             .mapNotNull { it.linkedPhone?.takeIf { p -> p.length in 8..30 } }
             .distinct()
-            .take(5)
+            .take(10)
 
         val officialPhones = (approved
             .filter { it.parsedRole.isOfficial }
             .mapNotNull { it.linkedPhone?.takeIf { p -> p.length in 8..30 } } + adminPresidentPhones)
             .distinct()
-            .take(10)
+            .take(25)
 
-        val allMemberPhones = (members
+        val approvedMemberPhones = (approved
             .mapNotNull { it.linkedPhone?.takeIf { p -> p.length in 8..30 } } + officialPhones)
             .distinct()
-            .take(50)
-
-        val audiencePhones = (approved
-            .mapNotNull { it.linkedPhone?.takeIf { p -> p.length in 8..30 } } + officialPhones)
-            .distinct()
-            .take(50)
+            .take(500)
 
         val adminPresidentEmails = (approved
             .filter {
@@ -1356,33 +1366,28 @@ class SomitiRepository(private val appContext: Context) {
             .mapNotNull { it.linkedEmail?.takeIf { e -> isValidEmail(e) } } +
             listOf(BOOTSTRAPPED_ADMIN_EMAIL))
             .distinct()
-            .take(5)
+            .take(10)
 
         val officialEmails = (approved
             .filter { it.parsedRole.isOfficial && (it.parsedRole != SomitiRole.ADMIN || it.linkedEmail == BOOTSTRAPPED_ADMIN_EMAIL) }
             .mapNotNull { it.linkedEmail?.takeIf { e -> isValidEmail(e) } } + adminPresidentEmails)
             .distinct()
-            .take(10)
+            .take(25)
 
-        val allMemberEmails = (members
+        val approvedMemberEmails = (approved
             .mapNotNull { it.linkedEmail?.takeIf { e -> isValidEmail(e) } } + officialEmails)
             .distinct()
-            .take(50)
-
-        val audienceEmails = (approved
-            .mapNotNull { it.linkedEmail?.takeIf { e -> isValidEmail(e) } } + officialEmails)
-            .distinct()
-            .take(50)
+            .take(500)
 
         return AclLists(
             adminPresidentPhones = adminPresidentPhones,
             officialPhones = officialPhones,
-            memberPhones = allMemberPhones,
-            audiencePhones = audiencePhones,
+            memberPhones = approvedMemberPhones,
+            audiencePhones = approvedMemberPhones,
             adminPresidentEmails = adminPresidentEmails,
             officialEmails = officialEmails,
-            memberEmails = allMemberEmails,
-            audienceEmails = audienceEmails,
+            memberEmails = approvedMemberEmails,
+            audienceEmails = approvedMemberEmails,
         )
     }
 

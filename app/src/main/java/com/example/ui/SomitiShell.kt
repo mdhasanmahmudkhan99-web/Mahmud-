@@ -195,9 +195,7 @@ fun SomitiShell(
             val tabs = remember(state.effectiveRole, state.canPreviewRoles) {
                 buildList {
                     add(SomitiTab.DASHBOARD)
-                    if (state.effectiveRole != SomitiRole.MEMBER) {
-                        add(SomitiTab.MEMBERS)
-                    }
+                    add(SomitiTab.MEMBERS)
                     add(SomitiTab.PAYMENTS)
                     add(SomitiTab.NOTICES)
                     if (state.effectiveRole.canManageSettings || state.canPreviewRoles) {
