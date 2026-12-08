@@ -74,7 +74,7 @@ import com.example.util.todayIsoDate
 fun MemberEditorDialog(
     initialMember: SomitiMember?,
     defaultMonthlyFee: Long,
-    allowAdminRole: Boolean,
+    canAssignPresident: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (
@@ -89,12 +89,27 @@ fun MemberEditorDialog(
         address: String,
     ) -> Unit,
 ) {
+    val isSoleSuperAdminRecord = initialMember?.linkedEmail ==
+        com.example.data.repository.SomitiRepository.BOOTSTRAPPED_ADMIN_EMAIL
     var memberCode by remember { mutableStateOf(initialMember?.memberCode ?: "") }
     var name by remember { mutableStateOf(initialMember?.name ?: "") }
     var phone by remember { mutableStateOf(initialMember?.phone ?: "") }
     var email by remember { mutableStateOf(initialMember?.email ?: "") }
-    var role by remember { mutableStateOf(initialMember?.parsedRole ?: SomitiRole.MEMBER) }
-    var status by remember { mutableStateOf(initialMember?.parsedStatus ?: MemberStatus.APPROVED) }
+    var role by remember {
+        mutableStateOf(
+            when {
+                isSoleSuperAdminRecord -> SomitiRole.ADMIN
+                initialMember?.parsedRole == SomitiRole.ADMIN -> SomitiRole.MEMBER
+                else -> initialMember?.parsedRole ?: SomitiRole.MEMBER
+            }
+        )
+    }
+    var status by remember {
+        mutableStateOf(
+            if (isSoleSuperAdminRecord) MemberStatus.APPROVED
+            else initialMember?.parsedStatus ?: MemberStatus.APPROVED
+        )
+    }
     var monthlyFee by remember { mutableStateOf((initialMember?.monthlyFee ?: defaultMonthlyFee).toString()) }
     var totalExpected by remember { mutableStateOf((initialMember?.totalExpected ?: (defaultMonthlyFee * 12)).toString()) }
     var address by remember { mutableStateOf(initialMember?.address ?: "") }
@@ -109,10 +124,15 @@ fun MemberEditorDialog(
         (normalizedEmail.isBlank() || emailValid) &&
         (emailValid || phone.trim().length >= 6)
 
-    val availableRoles = if (allowAdminRole) {
-        SomitiRole.entries
-    } else {
-        SomitiRole.entries.filter { it != SomitiRole.ADMIN }
+    val availableRoles = remember(canAssignPresident, isSoleSuperAdminRecord) {
+        if (isSoleSuperAdminRecord) {
+            listOf(SomitiRole.ADMIN)
+        } else {
+            SomitiRole.entries.filter { candidate ->
+                candidate != SomitiRole.ADMIN &&
+                    (canAssignPresident || candidate != SomitiRole.PRESIDENT)
+            }
+        }
     }
 
     AlertDialog(
@@ -156,7 +176,8 @@ fun MemberEditorDialog(
                 }
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = { if (!isSoleSuperAdminRecord) email = it },
+                    readOnly = isSoleSuperAdminRecord,
                     label = { Text("লগইন ইমেইল (Gmail) *") },
                     placeholder = { Text("example@gmail.com") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -164,6 +185,9 @@ fun MemberEditorDialog(
                     isError = normalizedEmail.isNotBlank() && !emailValid,
                     supportingText = {
                         when {
+                            isSoleSuperAdminRecord -> {
+                                Text("একমাত্র সুপার অ্যাডমিনের Gmail সংরক্ষিত ও অপরিবর্তনীয়।", color = EmeraldDark)
+                            }
                             normalizedEmail.isNotBlank() && !emailValid -> {
                                 Text("সঠিক Gmail / ইমেইল ঠিকানা লিখুন।", color = DangerRed)
                             }
@@ -181,21 +205,25 @@ fun MemberEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ExposedDropdownMenuBox(
-                    expanded = roleMenuExpanded,
-                    onExpandedChange = { roleMenuExpanded = it },
+                    expanded = !isSoleSuperAdminRecord && roleMenuExpanded,
+                    onExpandedChange = { if (!isSoleSuperAdminRecord) roleMenuExpanded = it },
                 ) {
                     OutlinedTextField(
                         value = role.labelBn,
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("কমিটিতে পদবী") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = roleMenuExpanded) },
+                        trailingIcon = {
+                            if (!isSoleSuperAdminRecord) {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = roleMenuExpanded)
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .menuAnchor(MenuAnchorType.PrimaryNotEditable),
                     )
                     ExposedDropdownMenu(
-                        expanded = roleMenuExpanded,
+                        expanded = !isSoleSuperAdminRecord && roleMenuExpanded,
                         onDismissRequest = { roleMenuExpanded = false },
                     ) {
                         availableRoles.forEach { item ->
@@ -210,21 +238,25 @@ fun MemberEditorDialog(
                     }
                 }
                 ExposedDropdownMenuBox(
-                    expanded = statusMenuExpanded,
-                    onExpandedChange = { statusMenuExpanded = it },
+                    expanded = !isSoleSuperAdminRecord && statusMenuExpanded,
+                    onExpandedChange = { if (!isSoleSuperAdminRecord) statusMenuExpanded = it },
                 ) {
                     OutlinedTextField(
                         value = status.labelBn,
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("অনুমোদন অবস্থা") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = statusMenuExpanded) },
+                        trailingIcon = {
+                            if (!isSoleSuperAdminRecord) {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = statusMenuExpanded)
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .menuAnchor(MenuAnchorType.PrimaryNotEditable),
                     )
                     ExposedDropdownMenu(
-                        expanded = statusMenuExpanded,
+                        expanded = !isSoleSuperAdminRecord && statusMenuExpanded,
                         onDismissRequest = { statusMenuExpanded = false },
                     ) {
                         MemberStatus.entries.forEach { item ->

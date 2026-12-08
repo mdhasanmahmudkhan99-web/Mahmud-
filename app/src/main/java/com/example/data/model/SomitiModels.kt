@@ -59,6 +59,7 @@ data class UserProfile(
     val phoneNumber: String = "",
     val displayName: String = "",
     val activeSomitiId: String = "",
+    val role: String = SomitiRole.MEMBER.wireValue,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )

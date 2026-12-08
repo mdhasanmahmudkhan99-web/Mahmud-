@@ -138,6 +138,7 @@ fun AppContent() {
                             currentUid = signedInUser.uid,
                             rawEmail = signedInUser.email.orEmpty(),
                             rawPhone = signedInUser.phoneNumber.orEmpty(),
+                            isEmailVerified = signedInUser.isEmailVerified,
                             currentDisplayName = signedInUser.displayName.orEmpty(),
                         )
                     }

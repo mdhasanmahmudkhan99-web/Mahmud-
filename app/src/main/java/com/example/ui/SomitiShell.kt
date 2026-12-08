@@ -35,7 +35,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ContentCopy
@@ -60,7 +59,6 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -174,24 +172,10 @@ fun SomitiShell(
         }
 
         is SomitiUiState.NeedsOnboarding -> {
-            OnboardingWorkspaceScreen(
+            MemberPendingApprovalScreen(
                 accountEmail = state.accountEmail,
-                initialName = state.displayName,
+                displayName = state.displayName,
                 isBusy = isBusy,
-                onCreateWithSampleClick = { ownerName, committeeName ->
-                    viewModel.createPersonalWorkspace(
-                        loadSampleData = true,
-                        ownerName = ownerName,
-                        committeeName = committeeName,
-                    )
-                },
-                onCreateEmptyClick = { ownerName, committeeName ->
-                    viewModel.createPersonalWorkspace(
-                        loadSampleData = false,
-                        ownerName = ownerName,
-                        committeeName = committeeName,
-                    )
-                },
                 onRefreshClick = viewModel::refreshWorkspace,
                 onSignOutClick = onSignOutClick,
             )
@@ -422,7 +406,7 @@ fun SomitiShell(
                 MemberEditorDialog(
                     initialMember = editingMember,
                     defaultMonthlyFee = state.somiti.defaultMonthlyFee,
-                    allowAdminRole = state.actualRole == SomitiRole.ADMIN,
+                    canAssignPresident = state.actualRole == SomitiRole.ADMIN,
                     isBusy = isBusy,
                     onDismiss = { showMemberDialog = false },
                     onSave = { code, name, phone, email, role, status, monthly, expected, address ->
@@ -720,18 +704,14 @@ internal fun SomitiTopHeader(
 }
 
 @Composable
-private fun OnboardingWorkspaceScreen(
+private fun MemberPendingApprovalScreen(
     accountEmail: String,
-    initialName: String,
+    displayName: String,
     isBusy: Boolean,
-    onCreateWithSampleClick: (ownerName: String, committeeName: String) -> Unit,
-    onCreateEmptyClick: (ownerName: String, committeeName: String) -> Unit,
     onRefreshClick: () -> Unit,
     onSignOutClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    var ownerName by remember(initialName) { mutableStateOf(initialName) }
-    var committeeName by remember { mutableStateOf("আমার সমিতি") }
 
     Box(
         modifier = Modifier
@@ -768,59 +748,34 @@ private fun OnboardingWorkspaceScreen(
                         )
                     }
                 }
+                Surface(
+                    shape = CircleShape,
+                    color = EmeraldSoft,
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+                ) {
+                    Text(
+                        text = "সাধারণ সদস্য (ডিফল্ট রোল)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldDark,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
                 Text(
-                    text = "নতুন অ্যাকাউন্ট তৈরি করুন",
+                    text = "অ্যাডমিন অনুমোদনের অপেক্ষায়",
                     style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "আপনার নিজের নতুন সমিতি অ্যাকাউন্ট খুলে এখনই অ্যাপ চালানো শুরু করুন অথবা বন্ধু মহল সমিতিতে যুক্ত হোন।",
+                    text = if (displayName.isNotBlank()) {
+                        "স্বাগতম, $displayName। নিরাপত্তার কারণে আপনার অ্যাকাউন্টটি ডিফল্টভাবে সাধারণ সদস্য হিসেবে নির্ধারিত রয়েছে। বন্ধু মহল সমিতিতে যুক্ত হতে সুপার অ্যাডমিনের অনুমোদন প্রয়োজন।"
+                    } else {
+                        "নিরাপত্তার কারণে আপনার অ্যাকাউন্টটি ডিফল্টভাবে সাধারণ সদস্য হিসেবে নির্ধারিত রয়েছে। বন্ধু মহল সমিতিতে যুক্ত হতে সুপার অ্যাডমিনের অনুমোদন প্রয়োজন।"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-
-                OutlinedTextField(
-                    value = ownerName,
-                    onValueChange = { ownerName = it },
-                    label = { Text("আপনার নাম") },
-                    placeholder = { Text("যেমন: মোঃ হাসান মাহমুদ") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("onboarding_owner_name_input"),
-                    shape = RoundedCornerShape(12.dp),
-                )
-
-                OutlinedTextField(
-                    value = committeeName,
-                    onValueChange = { committeeName = it },
-                    label = { Text("সমিতির নাম") },
-                    placeholder = { Text("যেমন: বন্ধু মহল সঞ্চয় সমিতি") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("onboarding_committee_name_input"),
-                    shape = RoundedCornerShape(12.dp),
-                )
-
-                Button(
-                    onClick = { onCreateWithSampleClick(ownerName, committeeName) },
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth().testTag("create_sample_workspace_button"),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("নমুনা ডাটা দিয়ে অ্যাকাউন্ট খুলুন")
-                }
-
-                OutlinedButton(
-                    onClick = { onCreateEmptyClick(ownerName, committeeName) },
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth().testTag("create_empty_workspace_button"),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("খালি নতুন সমিতি অ্যাকাউন্ট খুলুন")
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -837,7 +792,7 @@ private fun OnboardingWorkspaceScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "বন্ধু মহল সমিতিতে যোগ দিতে চাইলে এই Gmail অ্যাডমিনকে দিন",
+                                text = "সমিতিতে যুক্ত হতে আপনার এই Gmail সুপার অ্যাডমিনকে দিন",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldDark,
                             )
@@ -866,7 +821,7 @@ private fun OnboardingWorkspaceScreen(
                     }
                 }
 
-                OutlinedButton(
+                Button(
                     onClick = onRefreshClick,
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth().testTag("refresh_membership_button"),

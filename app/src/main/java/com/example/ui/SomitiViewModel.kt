@@ -73,11 +73,14 @@ class SomitiViewModel(
     private val currentUid: String,
     rawEmail: String,
     rawPhone: String,
+    private val isEmailVerified: Boolean,
     private val currentDisplayName: String,
 ) : ViewModel() {
 
     private val currentEmail: String = normalizeEmail(rawEmail)
     private val currentPhone: String = normalizeBdPhoneE164(rawPhone)
+    private val isVerifiedSuperAdmin: Boolean =
+        repository.isSuperAdmin(currentUid, currentEmail, isEmailVerified)
 
     private val _workspaceState = MutableStateFlow<WorkspaceState>(WorkspaceState.Loading)
     private val _previewRoleOverride = MutableStateFlow<SomitiRole?>(null)
@@ -150,15 +153,15 @@ class SomitiViewModel(
             val somiti = somitiResult.getOrNull()
                 ?: return@flatMapLatest flowOf(SomitiUiState.Error("সমিতির তথ্য খুঁজে পাওয়া যায়নি।"))
 
-            val membersFlow = repository.observeMembers(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid)
+            val membersFlow = repository.observeMembers(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid, isEmailVerified)
                 .map<List<SomitiMember>, Result<List<SomitiMember>>> { Result.success(it) }
                 .catch { emit(Result.failure(it)) }
 
-            val paymentsFlow = repository.observePayments(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid)
+            val paymentsFlow = repository.observePayments(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid, isEmailVerified)
                 .map<List<SomitiPayment>, Result<List<SomitiPayment>>> { Result.success(it) }
                 .catch { emit(Result.failure(it)) }
 
-            val noticesFlow = repository.observeNotices(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid)
+            val noticesFlow = repository.observeNotices(resolution.somitiId, somiti, currentEmail, currentPhone, currentUid, isEmailVerified)
                 .map<List<SomitiNotice>, Result<List<SomitiNotice>>> { Result.success(it) }
                 .catch { emit(Result.failure(it)) }
 
@@ -184,17 +187,16 @@ class SomitiViewModel(
                     )
                 }
 
-                val actualRole = if (
-                    repository.isBootstrappedAdmin(currentUid, currentEmail) ||
-                    somiti.ownerUid == currentUid ||
-                    somiti.id == "ws_$currentUid"
-                ) {
+                val actualRole = if (isVerifiedSuperAdmin) {
                     SomitiRole.ADMIN
                 } else {
-                    currentMember?.parsedRole ?: SomitiRole.MEMBER
+                    when (val memberRole = currentMember?.parsedRole ?: SomitiRole.MEMBER) {
+                        SomitiRole.ADMIN -> SomitiRole.MEMBER
+                        else -> memberRole
+                    }
                 }
 
-                val canPreview = actualRole == SomitiRole.ADMIN
+                val canPreview = isVerifiedSuperAdmin && actualRole == SomitiRole.ADMIN
                 val effectiveRole = if (canPreview && previewOverride != null) previewOverride else actualRole
 
                 SomitiUiState.Ready(
@@ -218,6 +220,7 @@ class SomitiViewModel(
                     uid = currentUid,
                     rawEmail = currentEmail,
                     rawPhone = currentPhone,
+                    isEmailVerified = isEmailVerified,
                     displayName = currentDisplayName,
                 )
                 _workspaceState.value = WorkspaceState.Resolved(res)
@@ -286,6 +289,10 @@ class SomitiViewModel(
     }
 
     fun setPreviewRole(role: SomitiRole?) {
+        if (!isVerifiedSuperAdmin) {
+            _previewRoleOverride.value = null
+            return
+        }
         _previewRoleOverride.value = role
         if (role == SomitiRole.MEMBER && _activeTab.value == SomitiTab.MEMBERS) {
             _activeTab.value = SomitiTab.DASHBOARD

@@ -7,6 +7,12 @@ service cloud.firestore {
     }
 
     // ==================== GLOBAL PRIMITIVES ====================
+    function superAdminUid() {
+      return 'wGLIDOmXnpSytEtlqRkvxkoJSHV2';
+    }
+    function superAdminEmail() {
+      return 'mdhasanmahmudkhan99@gmail.com';
+    }
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -34,18 +40,19 @@ service cloud.firestore {
     function userEmail() {
       return request.auth.token.email.lower();
     }
-    function isBootstrappedAdmin() {
-      return isSignedIn() && (
-        request.auth.uid == 'HcGX2zW9ArRZTDjJK6N21smHkrS2' ||
-        request.auth.uid == 'wGLIDOmXnpSytEtlqRkvxkoJSHV2' ||
-        (hasEmail() && userEmail() == 'mdhasanmahmudkhan99@gmail.com')
-      );
+    // Sole Super Admin: MUST match BOTH exact Firebase UID AND verified Gmail address
+    function isSuperAdmin() {
+      return isSignedIn() &&
+             request.auth.uid == superAdminUid() &&
+             hasEmail() &&
+             userEmail() == superAdminEmail();
     }
-    function isWorkspaceOwner(somitiId) {
-      return isSignedIn() && somitiId == ('ws_' + request.auth.uid);
+    // Prevent a mismatched UID with Super Admin email from falling back to general email ACLs
+    function isNonSuperAdminEmailAuthorized() {
+      return hasEmail() && userEmail() != superAdminEmail();
     }
     function isAllowedSomitiId(somitiId) {
-      return somitiId == 'bondhu_mohol' || isWorkspaceOwner(somitiId);
+      return somitiId == 'bondhu_mohol';
     }
     function isBoundedString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
@@ -58,18 +65,26 @@ service cloud.firestore {
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUserRoleForCaller(role) {
+      return isSuperAdmin() ? role == 'super_admin' : role == 'member';
+    }
+
     function isValidUserProfile(data) {
       return isBoundedString(data.userId, 1, 128) &&
              (!('email' in data) || isBoundedString(data.email, 0, 150)) &&
              isBoundedString(data.phoneNumber, 0, 40) &&
              isBoundedString(data.displayName, 1, 100) &&
              isBoundedString(data.activeSomitiId, 1, 128) &&
+             data.activeSomitiId == 'bondhu_mohol' &&
+             ('role' in data) &&
+             isValidUserRoleForCaller(data.role) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
 
     function isValidSomiti(data) {
       return isBoundedString(data.ownerUid, 1, 128) &&
+             data.ownerUid == superAdminUid() &&
              isBoundedString(data.committeeName, 1, 100) &&
              isBoundedString(data.tagline, 0, 200) &&
              data.defaultMonthlyFee is int && data.defaultMonthlyFee >= 0 && data.defaultMonthlyFee <= 10000000 &&
@@ -84,6 +99,22 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidMemberRoleAssignment(data) {
+      return data.role in ['admin', 'president', 'cashier', 'member'] &&
+             (
+               data.role != 'admin' ||
+               (
+                 isSuperAdmin() &&
+                 'linkedEmail' in data &&
+                 data.linkedEmail == superAdminEmail()
+               )
+             ) &&
+             (
+               data.role != 'president' ||
+               isSuperAdmin()
+             );
+    }
+
     function isValidMember(data) {
       return isBoundedString(data.ownerUid, 1, 128) &&
              isBoundedString(data.memberCode, 1, 32) &&
@@ -92,7 +123,7 @@ service cloud.firestore {
              (!('linkedPhone' in data) || isBoundedString(data.linkedPhone, 8, 30)) &&
              (!('email' in data) || isBoundedString(data.email, 0, 150)) &&
              (!('linkedEmail' in data) || isBoundedString(data.linkedEmail, 3, 150)) &&
-             data.role in ['admin', 'president', 'cashier', 'member'] &&
+             isValidMemberRoleAssignment(data) &&
              data.status in ['approved', 'inactive'] &&
              data.monthlyFee is int && data.monthlyFee >= 0 && data.monthlyFee <= 10000000 &&
              data.totalExpected is int && data.totalExpected >= 0 && data.totalExpected <= 100000000 &&
@@ -143,6 +174,23 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isSomitiPresident(somitiId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
+             (
+               (isNonSuperAdminEmailAuthorized() &&
+                'adminPresidentEmails' in get(/databases/$(database)/documents/somitis/$(somitiId)).data &&
+                userEmail() in get(/databases/$(database)/documents/somitis/$(somitiId)).data.adminPresidentEmails) ||
+               (hasPhone() &&
+                userPhone() in get(/databases/$(database)/documents/somitis/$(somitiId)).data.adminPresidentPhones)
+             );
+    }
+
+    function isNotSuperAdminRecord(doc) {
+      return doc.role != 'admin' &&
+             (!('linkedEmail' in doc) || doc.linkedEmail != superAdminEmail());
+    }
+
     // ==================== /users/{userId} ====================
     match /users/{userId} {
       allow get, list: if isSignedIn() && request.auth.uid == userId;
@@ -151,8 +199,8 @@ service cloud.firestore {
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
-                       incoming().keys().hasAll(['userId', 'phoneNumber', 'displayName', 'activeSomitiId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'phoneNumber', 'displayName', 'activeSomitiId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['userId', 'phoneNumber', 'displayName', 'activeSomitiId', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phoneNumber', 'displayName', 'activeSomitiId', 'role', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -161,7 +209,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phoneNumber', 'displayName', 'activeSomitiId', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phoneNumber', 'displayName', 'activeSomitiId', 'role', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
@@ -171,10 +219,8 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
                     isValidId(somitiId) &&
                     isAllowedSomitiId(somitiId) && (
-                      isWorkspaceOwner(somitiId) ||
-                      isBootstrappedAdmin() ||
-                      existing().ownerUid == request.auth.uid ||
-                      (hasEmail() && (
+                      isSuperAdmin() ||
+                      (isNonSuperAdminEmailAuthorized() && (
                         ('officialEmails' in existing() && userEmail() in existing().officialEmails) ||
                         ('memberEmails' in existing() && userEmail() in existing().memberEmails)
                       )) ||
@@ -185,9 +231,8 @@ service cloud.firestore {
                     );
 
       allow list: if isSignedIn() && (
-        isBootstrappedAdmin() ||
-        existing().ownerUid == request.auth.uid ||
-        (hasEmail() && (
+        isSuperAdmin() ||
+        (isNonSuperAdminEmailAuthorized() && (
           ('officialEmails' in existing() && userEmail() in existing().officialEmails) ||
           ('memberEmails' in existing() && userEmail() in existing().memberEmails)
         )) ||
@@ -197,11 +242,10 @@ service cloud.firestore {
         ))
       );
 
-      allow create: if isSignedIn() &&
+      allow create: if isSuperAdmin() &&
                        isValidId(somitiId) &&
                        isAllowedSomitiId(somitiId) &&
-                       (isWorkspaceOwner(somitiId) || (somitiId == 'bondhu_mohol' && isBootstrappedAdmin())) &&
-                       incoming().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == superAdminUid() &&
                        incoming().keys().hasAll(['ownerUid', 'committeeName', 'tagline', 'defaultMonthlyFee', 'tickerBanner', 'adminPresidentPhones', 'officialPhones', 'memberPhones', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
                          'ownerUid', 'committeeName', 'tagline', 'defaultMonthlyFee', 'tickerBanner',
@@ -215,24 +259,40 @@ service cloud.firestore {
                        isValidId(somitiId) &&
                        isAllowedSomitiId(somitiId) &&
                        isValidSomiti(incoming()) &&
-                       incoming().ownerUid == existing().ownerUid &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         isWorkspaceOwner(somitiId) ||
-                         isBootstrappedAdmin() ||
-                         (hasEmail() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
-                         (hasPhone() && userPhone() in existing().adminPresidentPhones)
-                       ) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'committeeName', 'tagline', 'defaultMonthlyFee', 'tickerBanner',
-                         'adminPresidentPhones', 'officialPhones', 'memberPhones',
-                         'adminPresidentEmails', 'officialEmails', 'memberEmails',
-                         'updatedAt'
-                       ]);
+                         (
+                           isSuperAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'ownerUid', 'committeeName', 'tagline', 'defaultMonthlyFee', 'tickerBanner',
+                             'adminPresidentPhones', 'officialPhones', 'memberPhones',
+                             'adminPresidentEmails', 'officialEmails', 'memberEmails',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           incoming().ownerUid == existing().ownerUid &&
+                           (
+                             (isNonSuperAdminEmailAuthorized() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
+                             (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                           ) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'adminPresidentPhones', 'officialPhones', 'memberPhones',
+                             'adminPresidentEmails', 'officialEmails', 'memberEmails',
+                             'updatedAt'
+                           ]) &&
+                           'adminPresidentEmails' in incoming() &&
+                           'officialEmails' in incoming() &&
+                           'memberEmails' in incoming() &&
+                           superAdminEmail() in incoming().adminPresidentEmails &&
+                           superAdminEmail() in incoming().officialEmails &&
+                           superAdminEmail() in incoming().memberEmails
+                         )
+                       );
 
-      allow delete: if isSignedIn() &&
+      allow delete: if isSuperAdmin() &&
                        isValidId(somitiId) &&
-                       (isWorkspaceOwner(somitiId) || (somitiId == 'bondhu_mohol' && isBootstrappedAdmin()));
+                       isAllowedSomitiId(somitiId);
 
       // ---------- /somitis/{somitiId}/members/{memberId} ----------
       match /members/{memberId} {
@@ -240,22 +300,18 @@ service cloud.firestore {
                       isValidId(somitiId) &&
                       isValidId(memberId) &&
                       isAllowedSomitiId(somitiId) && (
-                        isWorkspaceOwner(somitiId) ||
-                        isBootstrappedAdmin() ||
-                        existing().ownerUid == request.auth.uid ||
-                        (hasEmail() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
-                        (hasEmail() && 'linkedEmail' in existing() && existing().linkedEmail == userEmail()) ||
+                        isSuperAdmin() ||
+                        (isNonSuperAdminEmailAuthorized() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
+                        (isNonSuperAdminEmailAuthorized() && 'linkedEmail' in existing() && existing().linkedEmail == userEmail()) ||
                         (hasPhone() && userPhone() in existing().officialPhones) ||
                         (hasPhone() && ('linkedPhone' in existing()) && existing().linkedPhone == userPhone())
                       );
 
         allow list: if isSignedIn() &&
                        isAllowedSomitiId(somitiId) && (
-                         isWorkspaceOwner(somitiId) ||
-                         isBootstrappedAdmin() ||
-                         existing().ownerUid == request.auth.uid ||
-                         (hasEmail() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
-                         (hasEmail() && 'linkedEmail' in existing() && existing().linkedEmail == userEmail()) ||
+                         isSuperAdmin() ||
+                         (isNonSuperAdminEmailAuthorized() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
+                         (isNonSuperAdminEmailAuthorized() && 'linkedEmail' in existing() && existing().linkedEmail == userEmail()) ||
                          (hasPhone() && userPhone() in existing().officialPhones) ||
                          (hasPhone() && ('linkedPhone' in existing()) && existing().linkedPhone == userPhone())
                        );
@@ -265,17 +321,12 @@ service cloud.firestore {
                          isValidId(memberId) &&
                          isAllowedSomitiId(somitiId) &&
                          (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() &&
-                            'adminPresidentEmails' in incoming() &&
-                            userEmail() in incoming().adminPresidentEmails &&
-                            exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
-                            'adminPresidentEmails' in get(/databases/$(database)/documents/somitis/$(somitiId)).data &&
-                            userEmail() in get(/databases/$(database)/documents/somitis/$(somitiId)).data.adminPresidentEmails) ||
-                           (hasPhone() && userPhone() in incoming().adminPresidentPhones &&
-                            exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
-                            userPhone() in get(/databases/$(database)/documents/somitis/$(somitiId)).data.adminPresidentPhones)
+                           isSuperAdmin() ||
+                           (
+                             isSomitiPresident(somitiId) &&
+                             incoming().role in ['cashier', 'member'] &&
+                             incoming().ownerUid == superAdminUid()
+                           )
                          ) &&
                          incoming().keys().hasAll(['ownerUid', 'memberCode', 'name', 'phone', 'role', 'status', 'monthlyFee', 'totalExpected', 'address', 'adminPresidentPhones', 'officialPhones', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly([
@@ -292,30 +343,40 @@ service cloud.firestore {
                          isValidId(memberId) &&
                          isAllowedSomitiId(somitiId) &&
                          isValidMember(incoming()) &&
-                         incoming().ownerUid == existing().ownerUid &&
                          incoming().createdAt == existing().createdAt &&
                          (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
-                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
-                         ) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'memberCode', 'name', 'phone', 'linkedPhone', 'email', 'linkedEmail',
-                           'role', 'status', 'monthlyFee', 'totalExpected', 'address',
-                           'adminPresidentPhones', 'officialPhones',
-                           'adminPresidentEmails', 'officialEmails',
-                           'updatedAt'
-                         ]);
+                           (
+                             isSuperAdmin() &&
+                             incoming().ownerUid == superAdminUid() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'ownerUid', 'memberCode', 'name', 'phone', 'linkedPhone', 'email', 'linkedEmail',
+                               'role', 'status', 'monthlyFee', 'totalExpected', 'address',
+                               'adminPresidentPhones', 'officialPhones',
+                               'adminPresidentEmails', 'officialEmails',
+                               'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isSomitiPresident(somitiId) &&
+                             isNotSuperAdminRecord(existing()) &&
+                             incoming().ownerUid == existing().ownerUid &&
+                             incoming().role in ['cashier', 'member'] &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'memberCode', 'name', 'phone', 'linkedPhone', 'email', 'linkedEmail',
+                               'role', 'status', 'monthlyFee', 'totalExpected', 'address',
+                               'adminPresidentPhones', 'officialPhones',
+                               'adminPresidentEmails', 'officialEmails',
+                               'updatedAt'
+                             ])
+                           )
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(somitiId) &&
                          isValidId(memberId) &&
                          isAllowedSomitiId(somitiId) && (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
-                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                           isSuperAdmin() ||
+                           (isSomitiPresident(somitiId) && isNotSuperAdminRecord(existing()))
                          );
       }
 
@@ -325,22 +386,18 @@ service cloud.firestore {
                       isValidId(somitiId) &&
                       isValidId(paymentId) &&
                       isAllowedSomitiId(somitiId) && (
-                        isWorkspaceOwner(somitiId) ||
-                        isBootstrappedAdmin() ||
-                        existing().ownerUid == request.auth.uid ||
-                        (hasEmail() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
-                        (hasEmail() && 'memberLinkedEmail' in existing() && existing().memberLinkedEmail == userEmail()) ||
+                        isSuperAdmin() ||
+                        (isNonSuperAdminEmailAuthorized() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
+                        (isNonSuperAdminEmailAuthorized() && 'memberLinkedEmail' in existing() && existing().memberLinkedEmail == userEmail()) ||
                         (hasPhone() && userPhone() in existing().officialPhones) ||
                         (hasPhone() && ('memberLinkedPhone' in existing()) && existing().memberLinkedPhone == userPhone())
                       );
 
         allow list: if isSignedIn() &&
                        isAllowedSomitiId(somitiId) && (
-                         isWorkspaceOwner(somitiId) ||
-                         isBootstrappedAdmin() ||
-                         existing().ownerUid == request.auth.uid ||
-                         (hasEmail() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
-                         (hasEmail() && 'memberLinkedEmail' in existing() && existing().memberLinkedEmail == userEmail()) ||
+                         isSuperAdmin() ||
+                         (isNonSuperAdminEmailAuthorized() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
+                         (isNonSuperAdminEmailAuthorized() && 'memberLinkedEmail' in existing() && existing().memberLinkedEmail == userEmail()) ||
                          (hasPhone() && userPhone() in existing().officialPhones) ||
                          (hasPhone() && ('memberLinkedPhone' in existing()) && existing().memberLinkedPhone == userPhone())
                        );
@@ -350,9 +407,8 @@ service cloud.firestore {
                          isValidId(paymentId) &&
                          isAllowedSomitiId(somitiId) &&
                          (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() &&
+                           isSuperAdmin() ||
+                           (isNonSuperAdminEmailAuthorized() &&
                             'officialEmails' in incoming() &&
                             userEmail() in incoming().officialEmails &&
                             exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
@@ -378,29 +434,41 @@ service cloud.firestore {
                          isValidId(paymentId) &&
                          isAllowedSomitiId(somitiId) &&
                          isValidPayment(incoming()) &&
-                         incoming().ownerUid == existing().ownerUid &&
                          incoming().createdAt == existing().createdAt &&
                          (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
-                           (hasPhone() && userPhone() in existing().officialPhones)
-                         ) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'receiptCode', 'memberId', 'memberName', 'memberLinkedPhone', 'memberLinkedEmail',
-                           'amount', 'monthLabel', 'method', 'paymentDate', 'note', 'collector',
-                           'adminPresidentPhones', 'officialPhones',
-                           'adminPresidentEmails', 'officialEmails',
-                           'updatedAt'
-                         ]);
+                           (
+                             isSuperAdmin() &&
+                             incoming().ownerUid == superAdminUid() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'ownerUid', 'receiptCode', 'memberId', 'memberName', 'memberLinkedPhone', 'memberLinkedEmail',
+                               'amount', 'monthLabel', 'method', 'paymentDate', 'note', 'collector',
+                               'adminPresidentPhones', 'officialPhones',
+                               'adminPresidentEmails', 'officialEmails',
+                               'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             incoming().ownerUid == existing().ownerUid &&
+                             (
+                               (isNonSuperAdminEmailAuthorized() && 'officialEmails' in existing() && userEmail() in existing().officialEmails) ||
+                               (hasPhone() && userPhone() in existing().officialPhones)
+                             ) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'receiptCode', 'memberId', 'memberName', 'memberLinkedPhone', 'memberLinkedEmail',
+                               'amount', 'monthLabel', 'method', 'paymentDate', 'note', 'collector',
+                               'adminPresidentPhones', 'officialPhones',
+                               'adminPresidentEmails', 'officialEmails',
+                               'updatedAt'
+                             ])
+                           )
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(somitiId) &&
                          isValidId(paymentId) &&
                          isAllowedSomitiId(somitiId) && (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
+                           isSuperAdmin() ||
+                           (isNonSuperAdminEmailAuthorized() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
                            (hasPhone() && userPhone() in existing().adminPresidentPhones)
                          );
       }
@@ -411,10 +479,8 @@ service cloud.firestore {
                       isValidId(somitiId) &&
                       isValidId(noticeId) &&
                       isAllowedSomitiId(somitiId) && (
-                        isWorkspaceOwner(somitiId) ||
-                        isBootstrappedAdmin() ||
-                        existing().ownerUid == request.auth.uid ||
-                        (hasEmail() && (
+                        isSuperAdmin() ||
+                        (isNonSuperAdminEmailAuthorized() && (
                           ('officialEmails' in existing() && userEmail() in existing().officialEmails) ||
                           ('audienceEmails' in existing() && userEmail() in existing().audienceEmails)
                         )) ||
@@ -426,10 +492,8 @@ service cloud.firestore {
 
         allow list: if isSignedIn() &&
                        isAllowedSomitiId(somitiId) && (
-                         isWorkspaceOwner(somitiId) ||
-                         isBootstrappedAdmin() ||
-                         existing().ownerUid == request.auth.uid ||
-                         (hasEmail() && (
+                         isSuperAdmin() ||
+                         (isNonSuperAdminEmailAuthorized() && (
                            ('officialEmails' in existing() && userEmail() in existing().officialEmails) ||
                            ('audienceEmails' in existing() && userEmail() in existing().audienceEmails)
                          )) ||
@@ -444,9 +508,8 @@ service cloud.firestore {
                          isValidId(noticeId) &&
                          isAllowedSomitiId(somitiId) &&
                          (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() &&
+                           isSuperAdmin() ||
+                           (isNonSuperAdminEmailAuthorized() &&
                             'adminPresidentEmails' in incoming() &&
                             userEmail() in incoming().adminPresidentEmails &&
                             exists(/databases/$(database)/documents/somitis/$(somitiId)) &&
@@ -470,28 +533,39 @@ service cloud.firestore {
                          isValidId(noticeId) &&
                          isAllowedSomitiId(somitiId) &&
                          isValidNotice(incoming()) &&
-                         incoming().ownerUid == existing().ownerUid &&
                          incoming().createdAt == existing().createdAt &&
                          (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
-                           (hasPhone() && userPhone() in existing().adminPresidentPhones)
-                         ) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'title', 'body', 'noticeDate', 'priority', 'author',
-                           'adminPresidentPhones', 'officialPhones', 'audiencePhones',
-                           'adminPresidentEmails', 'officialEmails', 'audienceEmails',
-                           'updatedAt'
-                         ]);
+                           (
+                             isSuperAdmin() &&
+                             incoming().ownerUid == superAdminUid() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'ownerUid', 'title', 'body', 'noticeDate', 'priority', 'author',
+                               'adminPresidentPhones', 'officialPhones', 'audiencePhones',
+                               'adminPresidentEmails', 'officialEmails', 'audienceEmails',
+                               'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             incoming().ownerUid == existing().ownerUid &&
+                             (
+                               (isNonSuperAdminEmailAuthorized() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
+                               (hasPhone() && userPhone() in existing().adminPresidentPhones)
+                             ) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'title', 'body', 'noticeDate', 'priority', 'author',
+                               'adminPresidentPhones', 'officialPhones', 'audiencePhones',
+                               'adminPresidentEmails', 'officialEmails', 'audienceEmails',
+                               'updatedAt'
+                             ])
+                           )
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(somitiId) &&
                          isValidId(noticeId) &&
                          isAllowedSomitiId(somitiId) && (
-                           isWorkspaceOwner(somitiId) ||
-                           isBootstrappedAdmin() ||
-                           (hasEmail() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
+                           isSuperAdmin() ||
+                           (isNonSuperAdminEmailAuthorized() && 'adminPresidentEmails' in existing() && userEmail() in existing().adminPresidentEmails) ||
                            (hasPhone() && userPhone() in existing().adminPresidentPhones)
                          );
       }

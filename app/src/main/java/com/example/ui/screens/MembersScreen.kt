@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.MemberStatus
 import com.example.data.model.SomitiMember
 import com.example.data.model.SomitiRole
+import com.example.data.repository.SomitiRepository
 import com.example.ui.SomitiUiState
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.RoleBadge
@@ -201,12 +202,15 @@ fun MembersScreen(
                 val expected = member.totalExpected
                 val due = (expected - paid).coerceAtLeast(0L)
 
+                val isProtectedSuperAdmin = member.linkedEmail == SomitiRepository.BOOTSTRAPPED_ADMIN_EMAIL ||
+                    member.parsedRole == SomitiRole.ADMIN
                 MemberDirectoryCard(
                     member = member,
                     paid = paid,
                     expected = expected,
                     due = due,
-                    canManage = canManage && (state.effectiveRole == SomitiRole.ADMIN || member.parsedRole != SomitiRole.ADMIN),
+                    canManage = canManage && (state.actualRole == SomitiRole.ADMIN || !isProtectedSuperAdmin),
+                    canSuspendOrDelete = !isProtectedSuperAdmin,
                     onEdit = { onEditMemberClick(member) },
                     onToggleStatus = { onToggleStatusClick(member) },
                     onDelete = { onDeleteMemberClick(member) },
@@ -223,6 +227,7 @@ private fun MemberDirectoryCard(
     expected: Long,
     due: Long,
     canManage: Boolean,
+    canSuspendOrDelete: Boolean,
     onEdit: () -> Unit,
     onToggleStatus: () -> Unit,
     onDelete: () -> Unit,
@@ -362,23 +367,33 @@ private fun MemberDirectoryCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedButton(
-                        onClick = onToggleStatus,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (member.parsedStatus == MemberStatus.APPROVED) Icons.Filled.Block else Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                    if (canSuspendOrDelete) {
+                        OutlinedButton(
+                            onClick = onToggleStatus,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (member.parsedStatus == MemberStatus.APPROVED) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (member.parsedStatus == MemberStatus.APPROVED) "স্থগিত" else "সক্রিয়",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
                         Text(
-                            text = if (member.parsedStatus == MemberStatus.APPROVED) "স্থগিত" else "সক্রিয়",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "সুপার অ্যাডমিন সংরক্ষিত",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPrimary,
+                            fontWeight = FontWeight.SemiBold,
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = onEdit,
                         shape = RoundedCornerShape(10.dp),
@@ -388,13 +403,15 @@ private fun MemberDirectoryCard(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("সম্পাদনা", style = MaterialTheme.typography.labelMedium)
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = "সদস্য মুছুন",
-                            tint = DangerRed,
-                        )
+                    if (canSuspendOrDelete) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "সদস্য মুছুন",
+                                tint = DangerRed,
+                            )
+                        }
                     }
                 }
             }

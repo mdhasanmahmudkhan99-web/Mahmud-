@@ -23,7 +23,12 @@
         },
         "activeSomitiId": {
           "type": "string",
-          "description": "Currently selected Somiti workspace document ID."
+          "description": "Currently selected Somiti workspace document ID (bondhu_mohol)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "member"],
+          "description": "Account access role. Only the designated sole Super Admin holds super_admin; all other accounts default to member."
         },
         "createdAt": {
           "type": "string",
@@ -36,7 +41,7 @@
           "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
         }
       },
-      "required": ["userId", "phoneNumber", "displayName", "activeSomitiId", "createdAt", "updatedAt"]
+      "required": ["userId", "phoneNumber", "displayName", "activeSomitiId", "role", "createdAt", "updatedAt"]
     },
     "Somiti": {
       "title": "Somiti",

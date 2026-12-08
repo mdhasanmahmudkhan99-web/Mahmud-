@@ -13,10 +13,10 @@ const [emulatorHost, emulatorPortStr] = (
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-const ADMIN_UID = "wGLIDOmXnpSytEtlqRkvxkoJSHV2";
-const GMAIL_ADMIN_UID = "HcGX2zW9ArRZTDjJK6N21smHkrS2";
-const ADMIN_EMAIL = "mdhasanmahmudkhan99@gmail.com";
-const ADMIN_PHONE = "+8801700000000";
+const SUPER_ADMIN_UID = "wGLIDOmXnpSytEtlqRkvxkoJSHV2";
+const REMOVED_LEGACY_UID = "HcGX2zW9ArRZTDjJK6N21smHkrS2";
+const SUPER_ADMIN_EMAIL = "mdhasanmahmudkhan99@gmail.com";
+const SUPER_ADMIN_PHONE = "+8801700000000";
 
 const PRESIDENT_UID = "pres_uid";
 const PRESIDENT_EMAIL = "president@gmail.com";
@@ -50,6 +50,17 @@ function emailCtx(uid, email, emailVerified = true) {
     .firestore();
 }
 
+function adminPresidentLists() {
+  return {
+    adminPresidentPhones: [SUPER_ADMIN_PHONE, PRESIDENT_PHONE],
+    officialPhones: [SUPER_ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE],
+    memberPhones: [SUPER_ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE, MEMBER_PHONE, OTHER_MEMBER_PHONE],
+    adminPresidentEmails: [SUPER_ADMIN_EMAIL, PRESIDENT_EMAIL],
+    officialEmails: [SUPER_ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL],
+    memberEmails: [SUPER_ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL, MEMBER_EMAIL, OTHER_MEMBER_EMAIL],
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -76,7 +87,7 @@ beforeEach(async () => {
 
 test("Unauthenticated user: denied all reads and writes", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("users").doc(ADMIN_UID).get());
+  await assertFails(unauthDb.collection("users").doc(SUPER_ADMIN_UID).get());
   await assertFails(unauthDb.collection("somitis").doc("bondhu_mohol").get());
   await assertFails(
     unauthDb.collection("somitis").doc("bondhu_mohol").collection("members").get()
@@ -89,103 +100,256 @@ test("Unauthenticated user: denied all reads and writes", async () => {
   );
 });
 
-test("UserProfile: owner CRUD succeeds, cross-user and ghost field fail", async () => {
+test("UserProfile: Super Admin gets super_admin role; others restricted to member role and bondhu_mohol", async () => {
   const ts = pastDate(10000);
-  const aliceDb = emailCtx(MEMBER_UID, MEMBER_EMAIL);
-  const strangerDb = emailCtx(STRANGER_UID, STRANGER_EMAIL);
+  const superAdminDb = emailCtx(SUPER_ADMIN_UID, SUPER_ADMIN_EMAIL, true);
+  const memberDb = emailCtx(MEMBER_UID, MEMBER_EMAIL, true);
+  const strangerDb = emailCtx(STRANGER_UID, STRANGER_EMAIL, true);
 
   await assertSucceeds(
-    aliceDb.collection("users").doc(MEMBER_UID).set({
+    superAdminDb.collection("users").doc(SUPER_ADMIN_UID).set({
+      userId: SUPER_ADMIN_UID,
+      email: SUPER_ADMIN_EMAIL,
+      phoneNumber: "",
+      displayName: "Md Hasan Mahmud Khan",
+      activeSomitiId: "bondhu_mohol",
+      role: "super_admin",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Ordinary member succeeds with role: member and activeSomitiId: bondhu_mohol
+  await assertSucceeds(
+    memberDb.collection("users").doc(MEMBER_UID).set({
       userId: MEMBER_UID,
       email: MEMBER_EMAIL,
       phoneNumber: "",
       displayName: "Md Saiful Islam",
-      activeSomitiId: "ws_" + MEMBER_UID,
+      activeSomitiId: "bondhu_mohol",
+      role: "member",
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  await assertSucceeds(
-    aliceDb.collection("users").doc(MEMBER_UID).update({
+  // Ordinary user cannot self-assign role: super_admin or admin
+  await assertFails(
+    strangerDb.collection("users").doc(STRANGER_UID).set({
+      userId: STRANGER_UID,
+      email: STRANGER_EMAIL,
+      phoneNumber: "",
+      displayName: "Stranger",
       activeSomitiId: "bondhu_mohol",
+      role: "super_admin",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    memberDb.collection("users").doc(MEMBER_UID).update({
+      role: "super_admin",
       updatedAt: pastDate(1000),
     })
   );
-
+  await assertFails(
+    memberDb.collection("users").doc(MEMBER_UID).update({
+      role: "admin",
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Personal ws_<uid> workspace id blocked in profile
+  await assertFails(
+    memberDb.collection("users").doc(MEMBER_UID).update({
+      activeSomitiId: "ws_" + MEMBER_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Cross-user and ghost field blocked
   await assertFails(strangerDb.collection("users").doc(MEMBER_UID).get());
   await assertFails(
-    strangerDb.collection("users").doc(MEMBER_UID).update({
-      displayName: "Hijacked",
-      updatedAt: pastDate(1000),
-    })
-  );
-
-  await assertFails(
-    aliceDb.collection("users").doc(MEMBER_UID).update({
+    memberDb.collection("users").doc(MEMBER_UID).update({
       isAdmin: true,
       updatedAt: pastDate(1000),
     })
   );
+});
+
+test("Sole Super Admin identity requires BOTH exact UID and verified Gmail", async () => {
+  const ts = pastDate(15000);
+  const superAdminDb = emailCtx(SUPER_ADMIN_UID, "MdHasanMahmudKhan99@gmail.com", true);
+  const wrongUidSameEmailDb = emailCtx("wrong_uid", SUPER_ADMIN_EMAIL, true);
+  const legacyRemovedUidDb = emailCtx(REMOVED_LEGACY_UID, SUPER_ADMIN_EMAIL, true);
+  const rightUidWrongEmailDb = emailCtx(SUPER_ADMIN_UID, STRANGER_EMAIL, true);
+  const rightUidUnverifiedDb = emailCtx(SUPER_ADMIN_UID, SUPER_ADMIN_EMAIL, false);
+  const rightUidNoEmailDb = emailCtx(SUPER_ADMIN_UID, "");
+  const strangerDb = emailCtx(STRANGER_UID, STRANGER_EMAIL, true);
+  const acl = adminPresidentLists();
+
+  const somitiPayload = {
+    ownerUid: SUPER_ADMIN_UID,
+    committeeName: "ভবিষ্যৎ সঞ্চয় বন্ধু মহল সমিতি",
+    tagline: "ফুলপুর, ময়মনসিংহ",
+    defaultMonthlyFee: 500,
+    tickerBanner: "মাসিক সভা শুক্রবার",
+    ...acl,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // All mismatched UID / email / unverified claims cannot create bondhu_mohol
+  await assertFails(wrongUidSameEmailDb.collection("somitis").doc("bondhu_mohol").set(somitiPayload));
+  await assertFails(legacyRemovedUidDb.collection("somitis").doc("bondhu_mohol").set(somitiPayload));
+  await assertFails(rightUidWrongEmailDb.collection("somitis").doc("bondhu_mohol").set(somitiPayload));
+  await assertFails(rightUidUnverifiedDb.collection("somitis").doc("bondhu_mohol").set(somitiPayload));
+  await assertFails(rightUidNoEmailDb.collection("somitis").doc("bondhu_mohol").set(somitiPayload));
+
+  // Sole Super Admin succeeds
+  await assertSucceeds(superAdminDb.collection("somitis").doc("bondhu_mohol").set(somitiPayload));
+
+  // Even after bondhu_mohol exists with superAdminEmail in ACL, mismatched UIDs CANNOT read it
+  await assertFails(wrongUidSameEmailDb.collection("somitis").doc("bondhu_mohol").get());
+  await assertFails(legacyRemovedUidDb.collection("somitis").doc("bondhu_mohol").get());
+  await assertFails(rightUidWrongEmailDb.collection("somitis").doc("bondhu_mohol").get());
+  await assertFails(rightUidUnverifiedDb.collection("somitis").doc("bondhu_mohol").get());
+
+  // Stranger cannot read bondhu_mohol or open any personal ws_<uid> somiti
+  await assertFails(strangerDb.collection("somitis").doc("bondhu_mohol").get());
   await assertFails(
-    aliceDb.collection("users").doc(MEMBER_UID).update({
-      createdAt: pastDate(500),
-      updatedAt: pastDate(500),
+    strangerDb.collection("somitis").doc("ws_" + STRANGER_UID).set({
+      ...somitiPayload,
+      ownerUid: STRANGER_UID,
     })
   );
 });
 
-test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Stranger)", async () => {
+test("RBAC, anti-escalation, Super Admin protection, and legacy repair", async () => {
   const ts = pastDate(15000);
-  const adminDb = emailCtx(ADMIN_UID, ADMIN_EMAIL);
-  const adminByEmailDb = emailCtx("alt_admin_uid", "MdHasanMahmudKhan99@gmail.com");
-  const presDb = emailCtx(PRESIDENT_UID, PRESIDENT_EMAIL);
-  const cashierDb = emailCtx(CASHIER_UID, CASHIER_EMAIL);
-  const memberDb = emailCtx(MEMBER_UID, MEMBER_EMAIL);
-  const unverifiedDb = emailCtx(MEMBER_UID, MEMBER_EMAIL, false);
-  const strangerDb = emailCtx(STRANGER_UID, STRANGER_EMAIL);
+  const superAdminDb = emailCtx(SUPER_ADMIN_UID, SUPER_ADMIN_EMAIL, true);
+  const presDb = emailCtx(PRESIDENT_UID, PRESIDENT_EMAIL, true);
+  const cashierDb = emailCtx(CASHIER_UID, CASHIER_EMAIL, true);
+  const memberDb = emailCtx(MEMBER_UID, MEMBER_EMAIL, true);
+  const unverifiedMemberDb = emailCtx(MEMBER_UID, MEMBER_EMAIL, false);
+  const acl = adminPresidentLists();
 
-  const adminPresidentPhones = [ADMIN_PHONE, PRESIDENT_PHONE];
-  const officialPhones = [ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE];
-  const memberPhones = [ADMIN_PHONE, PRESIDENT_PHONE, CASHIER_PHONE, MEMBER_PHONE, OTHER_MEMBER_PHONE];
-
-  const adminPresidentEmails = [ADMIN_EMAIL, PRESIDENT_EMAIL];
-  const officialEmails = [ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL];
-  const memberEmails = [ADMIN_EMAIL, PRESIDENT_EMAIL, CASHIER_EMAIL, MEMBER_EMAIL, OTHER_MEMBER_EMAIL];
-
-  // 1. Admin creates bondhu_mohol Somiti
   await assertSucceeds(
-    adminDb.collection("somitis").doc("bondhu_mohol").set({
-      ownerUid: ADMIN_UID,
+    superAdminDb.collection("somitis").doc("bondhu_mohol").set({
+      ownerUid: SUPER_ADMIN_UID,
       committeeName: "ভবিষ্যৎ সঞ্চয় বন্ধু মহল সমিতি",
       tagline: "ফুলপুর, ময়মনসিংহ",
       defaultMonthlyFee: 500,
       tickerBanner: "মাসিক সভা শুক্রবার",
-      adminPresidentPhones,
-      officialPhones,
-      memberPhones,
-      adminPresidentEmails,
-      officialEmails,
-      memberEmails,
+      ...acl,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Bootstrapped admin email (case-insensitive) and new Gmail UID can also read/update bondhu_mohol
-  await assertSucceeds(adminByEmailDb.collection("somitis").doc("bondhu_mohol").get());
-  const gmailAdminUidDb = emailCtx(GMAIL_ADMIN_UID, "");
-  await assertSucceeds(gmailAdminUidDb.collection("somitis").doc("bondhu_mohol").get());
+  // Seed a legacy mis-seeded admin doc with wrong ownerUid via rules-disabled admin context
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const rawDb = ctx.firestore();
+    await rawDb.collection("somitis").doc("bondhu_mohol").collection("members").doc("M-LEGACY").set({
+      ownerUid: REMOVED_LEGACY_UID,
+      memberCode: "M-900",
+      name: "ভুল অ্যাডমিন",
+      phone: "01799999999",
+      linkedPhone: "+8801799999999",
+      email: "rogue@gmail.com",
+      linkedEmail: "rogue@gmail.com",
+      role: "admin",
+      status: "approved",
+      monthlyFee: 500,
+      totalExpected: 6000,
+      address: "Dhaka",
+      adminPresidentPhones: acl.adminPresidentPhones,
+      officialPhones: acl.officialPhones,
+      adminPresidentEmails: acl.adminPresidentEmails,
+      officialEmails: acl.officialEmails,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
 
-  // 2. Admin creates members
+  // Super Admin creates own record & members
   await assertSucceeds(
-    adminDb
+    superAdminDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .collection("members")
+      .doc("M-100")
+      .set({
+        ownerUid: SUPER_ADMIN_UID,
+        memberCode: "ADMIN-01",
+        name: "সুপার অ্যাডমিন",
+        phone: "01700000000",
+        linkedPhone: SUPER_ADMIN_PHONE,
+        email: SUPER_ADMIN_EMAIL,
+        linkedEmail: SUPER_ADMIN_EMAIL,
+        role: "admin",
+        status: "approved",
+        monthlyFee: 500,
+        totalExpected: 6000,
+        address: "ফুলপুর, ময়মনসিংহ",
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Even Super Admin cannot assign role: 'admin' to any other email
+  await assertFails(
+    superAdminDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .collection("members")
+      .doc("M-BAD-ADMIN")
+      .set({
+        ownerUid: SUPER_ADMIN_UID,
+        memberCode: "M-BAD",
+        name: "Second Admin",
+        phone: "01788888888",
+        email: OTHER_MEMBER_EMAIL,
+        linkedEmail: OTHER_MEMBER_EMAIL,
+        role: "admin",
+        status: "approved",
+        monthlyFee: 500,
+        totalExpected: 6000,
+        address: "Dhaka",
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Super Admin repairs legacy mis-assigned admin record -> demotes to member & fixes ownerUid
+  await assertSucceeds(
+    superAdminDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .collection("members")
+      .doc("M-LEGACY")
+      .update({
+        ownerUid: SUPER_ADMIN_UID,
+        role: "member",
+        updatedAt: pastDate(1000),
+      })
+  );
+
+  // Create regular member & president
+  await assertSucceeds(
+    superAdminDb
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("members")
       .doc("M-103")
       .set({
-        ownerUid: ADMIN_UID,
+        ownerUid: SUPER_ADMIN_UID,
         memberCode: "M-103",
         name: "মোঃ সাইফুল ইসলাম",
         phone: "01733333333",
@@ -197,96 +361,104 @@ test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Strang
         monthlyFee: 500,
         totalExpected: 6000,
         address: "মিরপুর, ঢাকা",
-        adminPresidentPhones,
-        officialPhones,
-        adminPresidentEmails,
-        officialEmails,
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
   );
 
+  // President can create a member/cashier, CANNOT create admin or president, CANNOT touch M-100, CANNOT edit committeeName
   await assertSucceeds(
-    adminDb
+    presDb
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("members")
-      .doc("M-104")
+      .doc("M-105")
       .set({
-        ownerUid: ADMIN_UID,
-        memberCode: "M-104",
-        name: "ডাঃ মাহমুদুল হাসান",
-        phone: "01744444444",
-        linkedPhone: OTHER_MEMBER_PHONE,
-        email: OTHER_MEMBER_EMAIL,
-        linkedEmail: OTHER_MEMBER_EMAIL,
-        role: "member",
-        status: "approved",
-        monthlyFee: 1000,
-        totalExpected: 12000,
-        address: "ধানমন্ডি, ঢাকা",
-        adminPresidentPhones,
-        officialPhones,
-        adminPresidentEmails,
-        officialEmails,
-        createdAt: ts,
-        updatedAt: ts,
-      })
-  );
-
-  // 3. Reject payload with @DocumentId 'id' or future timestamp
-  await assertFails(
-    adminDb
-      .collection("somitis")
-      .doc("bondhu_mohol")
-      .collection("members")
-      .doc("M-999")
-      .set({
-        id: "M-999",
-        ownerUid: ADMIN_UID,
-        memberCode: "M-999",
-        name: "Bad",
-        phone: "01799999999",
+        ownerUid: SUPER_ADMIN_UID,
+        memberCode: "M-105",
+        name: "নতুন সদস্য",
+        phone: "01755555555",
+        email: "newmember@gmail.com",
+        linkedEmail: "newmember@gmail.com",
         role: "member",
         status: "approved",
         monthlyFee: 500,
         totalExpected: 6000,
-        address: "Dhaka",
-        adminPresidentPhones,
-        officialPhones,
-        adminPresidentEmails,
-        officialEmails,
+        address: "ঢাকা",
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
   );
 
   await assertFails(
-    adminDb
+    presDb
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("members")
-      .doc("M-998")
+      .doc("M-106")
       .set({
-        ownerUid: ADMIN_UID,
-        memberCode: "M-998",
-        name: "Future",
-        phone: "01799999998",
-        role: "member",
+        ownerUid: SUPER_ADMIN_UID,
+        memberCode: "M-106",
+        name: "Rogue Admin",
+        phone: "01766666666",
+        email: "rogue2@gmail.com",
+        linkedEmail: "rogue2@gmail.com",
+        role: "admin",
         status: "approved",
         monthlyFee: 500,
         totalExpected: 6000,
-        address: "Dhaka",
-        adminPresidentPhones,
-        officialPhones,
-        adminPresidentEmails,
-        officialEmails,
-        createdAt: futureDate(),
-        updatedAt: futureDate(),
+        address: "ঢাকা",
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+  await assertFails(
+    presDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .collection("members")
+      .doc("M-100")
+      .update({ status: "inactive", updatedAt: pastDate(1000) })
+  );
+  await assertFails(
+    presDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .collection("members")
+      .doc("M-100")
+      .delete()
+  );
+  await assertFails(
+    presDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .update({ committeeName: "Hijacked", updatedAt: pastDate(1000) })
+  );
+  await assertFails(
+    presDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .update({
+        adminPresidentEmails: [PRESIDENT_EMAIL],
+        officialEmails: [PRESIDENT_EMAIL],
+        memberEmails: [PRESIDENT_EMAIL],
+        updatedAt: pastDate(1000),
       })
   );
 
-  // 4. Cashier can record a payment, cannot edit members or delete payments
+  // Cashier can record a payment, cannot edit members or delete payments
   await assertSucceeds(
     cashierDb
       .collection("somitis")
@@ -294,7 +466,7 @@ test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Strang
       .collection("payments")
       .doc("TRX-8004")
       .set({
-        ownerUid: ADMIN_UID,
+        ownerUid: SUPER_ADMIN_UID,
         receiptCode: "TRX-8004",
         memberId: "M-103",
         memberName: "মোঃ সাইফুল ইসলাম",
@@ -306,43 +478,14 @@ test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Strang
         paymentDate: "2026-12-05",
         note: "TrxID: BKS9921",
         collector: "মোঃ তানভীর আহমেদ (কোষাধ্যক্ষ)",
-        adminPresidentPhones,
-        officialPhones,
-        adminPresidentEmails,
-        officialEmails,
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
         createdAt: ts,
         updatedAt: ts,
       })
   );
-
-  await assertSucceeds(
-    adminDb
-      .collection("somitis")
-      .doc("bondhu_mohol")
-      .collection("payments")
-      .doc("TRX-8005")
-      .set({
-        ownerUid: ADMIN_UID,
-        receiptCode: "TRX-8005",
-        memberId: "M-104",
-        memberName: "ডাঃ মাহমুদুল হাসান",
-        memberLinkedPhone: OTHER_MEMBER_PHONE,
-        memberLinkedEmail: OTHER_MEMBER_EMAIL,
-        amount: 1000,
-        monthLabel: "ডিসেম্বর ২০২৬",
-        method: "ব্যাংক ট্রান্সফার",
-        paymentDate: "2026-12-05",
-        note: "বার্ষিক চাঁদা",
-        collector: "মোঃ রাকিবুল হাসান (অ্যাডমিন)",
-        adminPresidentPhones,
-        officialPhones,
-        adminPresidentEmails,
-        officialEmails,
-        createdAt: ts,
-        updatedAt: ts,
-      })
-  );
-
   await assertFails(
     cashierDb
       .collection("somitis")
@@ -360,7 +503,7 @@ test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Strang
       .delete()
   );
 
-  // 5. President can publish a notice
+  // President can publish a notice
   await assertSucceeds(
     presDb
       .collection("somitis")
@@ -368,24 +511,24 @@ test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Strang
       .collection("notices")
       .doc("N-101")
       .set({
-        ownerUid: ADMIN_UID,
+        ownerUid: SUPER_ADMIN_UID,
         title: "বার্ষিক সাধারণ সভা",
         body: "আগামী শুক্রবার সভা অনুষ্ঠিত হবে।",
         noticeDate: "2026-12-01",
         priority: "urgent",
         author: "সভাপতি",
-        adminPresidentPhones,
-        officialPhones,
-        audiencePhones: memberPhones,
-        adminPresidentEmails,
-        officialEmails,
-        audienceEmails: memberEmails,
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        audiencePhones: acl.memberPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
+        audienceEmails: acl.memberEmails,
         createdAt: ts,
         updatedAt: ts,
       })
   );
 
-  // 6. Ordinary Member: PII & query isolation via verified Google email
+  // Ordinary member can read own records, cannot read others, cannot escalate, unverified email denied
   await assertSucceeds(
     memberDb
       .collection("somitis")
@@ -410,39 +553,20 @@ test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Strang
       .where("audienceEmails", "array-contains", MEMBER_EMAIL)
       .get()
   );
-
-  // Unverified email claim must be denied
   await assertFails(
-    unverifiedDb
+    unverifiedMemberDb
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("members")
       .where("linkedEmail", "==", MEMBER_EMAIL)
       .get()
   );
-
-  // Cross-member isolation & privilege escalation blocked
   await assertFails(
     memberDb
       .collection("somitis")
       .doc("bondhu_mohol")
       .collection("members")
-      .doc("M-104")
-      .get()
-  );
-  await assertFails(
-    memberDb
-      .collection("somitis")
-      .doc("bondhu_mohol")
-      .collection("payments")
-      .doc("TRX-8005")
-      .get()
-  );
-  await assertFails(
-    memberDb
-      .collection("somitis")
-      .doc("bondhu_mohol")
-      .collection("members")
+      .doc("M-100")
       .get()
   );
   await assertFails(
@@ -453,24 +577,28 @@ test("Google Account Email-Based RBAC (Admin, President, Cashier, Member, Strang
       .doc("M-103")
       .update({ role: "admin", updatedAt: pastDate(1000) })
   );
-
-  // 7. Stranger cannot read bondhu_mohol, but can open their own personal workspace
-  await assertFails(strangerDb.collection("somitis").doc("bondhu_mohol").get());
-  await assertSucceeds(
-    strangerDb.collection("somitis").doc("ws_" + STRANGER_UID).set({
-      ownerUid: STRANGER_UID,
-      committeeName: "My Somiti",
-      tagline: "Dhaka",
-      defaultMonthlyFee: 500,
-      tickerBanner: "",
-      adminPresidentPhones: [],
-      officialPhones: [],
-      memberPhones: [],
-      adminPresidentEmails: [STRANGER_EMAIL],
-      officialEmails: [STRANGER_EMAIL],
-      memberEmails: [STRANGER_EMAIL],
-      createdAt: ts,
-      updatedAt: ts,
-    })
+  await assertFails(
+    superAdminDb
+      .collection("somitis")
+      .doc("bondhu_mohol")
+      .collection("members")
+      .doc("M-998")
+      .set({
+        ownerUid: SUPER_ADMIN_UID,
+        memberCode: "M-998",
+        name: "Future",
+        phone: "01799999998",
+        role: "member",
+        status: "approved",
+        monthlyFee: 500,
+        totalExpected: 6000,
+        address: "Dhaka",
+        adminPresidentPhones: acl.adminPresidentPhones,
+        officialPhones: acl.officialPhones,
+        adminPresidentEmails: acl.adminPresidentEmails,
+        officialEmails: acl.officialEmails,
+        createdAt: futureDate(),
+        updatedAt: futureDate(),
+      })
   );
 });

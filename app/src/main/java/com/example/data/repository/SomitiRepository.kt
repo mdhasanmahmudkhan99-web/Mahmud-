@@ -104,9 +104,16 @@ class SomitiRepository(private val appContext: Context) {
     private fun noticesCol(somitiId: String) = somitiDoc(somitiId).collection("notices")
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
-    fun isBootstrappedAdmin(uid: String, email: String = ""): Boolean =
-        uid == BOOTSTRAPPED_ADMIN_UID ||
+    fun isSuperAdmin(uid: String, email: String = "", isEmailVerified: Boolean = false): Boolean =
+        uid.isNotBlank() &&
+            uid == BOOTSTRAPPED_ADMIN_UID &&
+            isEmailVerified &&
             normalizeEmail(email) == BOOTSTRAPPED_ADMIN_EMAIL
+
+    private fun isCurrentUserVerifiedSuperAdmin(): Boolean {
+        val user = Firebase.auth.currentUser ?: return false
+        return isSuperAdmin(user.uid, user.email.orEmpty(), user.isEmailVerified)
+    }
 
     suspend fun signOut() {
         withContext(NonCancellable) {
@@ -124,6 +131,7 @@ class SomitiRepository(private val appContext: Context) {
         uid: String,
         rawEmail: String,
         rawPhone: String,
+        isEmailVerified: Boolean,
         displayName: String,
     ): WorkspaceResolution {
         val normalizedEmail = normalizeEmail(rawEmail).takeIf { isValidEmail(it) }.orEmpty()
@@ -134,9 +142,55 @@ class SomitiRepository(private val appContext: Context) {
             }
         }.take(100)
 
-        // 1. Check if the signed-in Google email or phone belongs to an existing Somiti
-        var sharedSomitiId: String? = null
-        if (normalizedEmail.isNotBlank()) {
+        val profileSnap = userDoc(uid).get().await()
+        val callerIsSuperAdmin = isSuperAdmin(uid, normalizedEmail, isEmailVerified)
+
+        // 1. Sole Super Admin flow (requires BOTH exact Firebase UID AND verified Gmail)
+        if (callerIsSuperAdmin) {
+            val mainSnap = somitiDoc(MAIN_SOMITI_ID).get().await()
+            if (!mainSnap.exists()) {
+                seedSomitiData(
+                    somitiId = MAIN_SOMITI_ID,
+                    ownerUid = BOOTSTRAPPED_ADMIN_UID,
+                    creatorEmail = normalizedEmail,
+                    creatorPhone = normalizedPhone,
+                    creatorName = effectiveDisplayName,
+                    includeSampleData = true,
+                )
+            } else {
+                repairBondhuMoholAndSuperAdmin(
+                    somitiId = MAIN_SOMITI_ID,
+                    superAdminEmail = normalizedEmail,
+                    superAdminPhone = normalizedPhone,
+                )
+            }
+            upsertUserProfile(
+                uid = uid,
+                email = normalizedEmail,
+                phoneNumber = normalizedPhone,
+                displayName = effectiveDisplayName,
+                activeSomitiId = MAIN_SOMITI_ID,
+                role = SUPER_ADMIN_USER_ROLE,
+                exists = profileSnap.exists(),
+            )
+            val matchedMember = findMemberByAccount(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone)
+            return WorkspaceResolution.Ready(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone, matchedMember)
+        }
+
+        // 2. All other Gmail accounts default strictly to ordinary member role
+        upsertUserProfile(
+            uid = uid,
+            email = normalizedEmail,
+            phoneNumber = normalizedPhone,
+            displayName = effectiveDisplayName,
+            activeSomitiId = MAIN_SOMITI_ID,
+            role = DEFAULT_USER_ROLE,
+            exists = profileSnap.exists(),
+        )
+
+        // 3. Check if verified Gmail or phone is approved inside bondhu_mohol
+        var isMemberOfMainSomiti = false
+        if (isEmailVerified && normalizedEmail.isNotBlank()) {
             val sharedSnap = try {
                 db.collection("somitis")
                     .whereArrayContains("memberEmails", normalizedEmail)
@@ -149,12 +203,9 @@ class SomitiRepository(private val appContext: Context) {
                 if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) null
                 else throw e
             }
-            sharedSomitiId = sharedSnap?.documents
-                ?.sortedByDescending { it.id == MAIN_SOMITI_ID }
-                ?.firstOrNull()
-                ?.id
+            isMemberOfMainSomiti = sharedSnap?.documents?.any { it.id == MAIN_SOMITI_ID } == true
         }
-        if (sharedSomitiId == null && normalizedPhone.isNotBlank()) {
+        if (!isMemberOfMainSomiti && normalizedPhone.isNotBlank()) {
             val phoneSnap = try {
                 db.collection("somitis")
                     .whereArrayContains("memberPhones", normalizedPhone)
@@ -167,41 +218,18 @@ class SomitiRepository(private val appContext: Context) {
                 if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) null
                 else throw e
             }
-            sharedSomitiId = phoneSnap?.documents
-                ?.sortedByDescending { it.id == MAIN_SOMITI_ID }
-                ?.firstOrNull()
-                ?.id
+            isMemberOfMainSomiti = phoneSnap?.documents?.any { it.id == MAIN_SOMITI_ID } == true
         }
 
-        // 2. Check existing user profile
-        val profileSnap = userDoc(uid).get().await()
-        val existingProfile = profileSnap.toObject(UserProfile::class.java)
-        val personalSomitiId = "ws_$uid"
-
-        // 3. Bootstrapped Admin flow
-        if (isBootstrappedAdmin(uid, normalizedEmail)) {
-            val mainSnap = somitiDoc(MAIN_SOMITI_ID).get().await()
-            if (!mainSnap.exists()) {
-                seedSomitiData(
-                    somitiId = MAIN_SOMITI_ID,
-                    ownerUid = uid,
-                    creatorEmail = normalizedEmail,
-                    creatorPhone = normalizedPhone,
-                    creatorName = effectiveDisplayName,
-                    includeSampleData = true,
-                )
-            } else if (normalizedEmail.isNotBlank() || normalizedPhone.isNotBlank()) {
-                ensureAccountAuthorizedInSomiti(MAIN_SOMITI_ID, uid, normalizedEmail, normalizedPhone)
-            }
-            upsertUserProfile(
-                uid = uid,
-                email = normalizedEmail,
-                phoneNumber = normalizedPhone,
-                displayName = effectiveDisplayName,
-                activeSomitiId = MAIN_SOMITI_ID,
-                exists = profileSnap.exists(),
-            )
+        if (isMemberOfMainSomiti) {
             val matchedMember = findMemberByAccount(MAIN_SOMITI_ID, normalizedEmail, normalizedPhone)
+                ?.let { member ->
+                    if (member.parsedRole == SomitiRole.ADMIN) {
+                        member.copy(role = SomitiRole.MEMBER.wireValue)
+                    } else {
+                        member
+                    }
+                }
             return if (matchedMember?.parsedStatus == MemberStatus.INACTIVE) {
                 WorkspaceResolution.Suspended(MAIN_SOMITI_ID, matchedMember.name)
             } else {
@@ -209,100 +237,21 @@ class SomitiRepository(private val appContext: Context) {
             }
         }
 
-        // 4. Shared Somiti matched by Google email or phone
-        if (sharedSomitiId != null) {
-            upsertUserProfile(
-                uid = uid,
-                email = normalizedEmail,
-                phoneNumber = normalizedPhone,
-                displayName = effectiveDisplayName,
-                activeSomitiId = sharedSomitiId,
-                exists = profileSnap.exists(),
-            )
-            val matchedMember = findMemberByAccount(sharedSomitiId, normalizedEmail, normalizedPhone)
-            return if (matchedMember?.parsedStatus == MemberStatus.INACTIVE) {
-                WorkspaceResolution.Suspended(sharedSomitiId, matchedMember.name)
-            } else {
-                WorkspaceResolution.Ready(sharedSomitiId, normalizedEmail, normalizedPhone, matchedMember)
-            }
-        }
-
-        // 5. Fallback to existing personal workspace if present
-        val candidateId = existingProfile?.activeSomitiId?.takeIf { it.isNotBlank() } ?: personalSomitiId
-        if (candidateId == personalSomitiId) {
-            val personalSnap = try {
-                somitiDoc(personalSomitiId).get().await()
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: FirebaseFirestoreException) {
-                null
-            }
-            if (personalSnap != null && personalSnap.exists()) {
-                if (normalizedEmail.isNotBlank() || normalizedPhone.isNotBlank()) {
-                    ensureAccountAuthorizedInSomiti(personalSomitiId, uid, normalizedEmail, normalizedPhone)
-                }
-                upsertUserProfile(
-                    uid = uid,
-                    email = normalizedEmail,
-                    phoneNumber = normalizedPhone,
-                    displayName = effectiveDisplayName,
-                    activeSomitiId = personalSomitiId,
-                    exists = profileSnap.exists(),
-                )
-                val matchedMember = findMemberByAccount(personalSomitiId, normalizedEmail, normalizedPhone)
-                return WorkspaceResolution.Ready(personalSomitiId, normalizedEmail, normalizedPhone, matchedMember)
-            }
-        }
-
-        // 6. User has not joined a shared Somiti nor created a personal workspace yet
+        // 4. Unapproved Gmail accounts remain default ordinary members awaiting Super Admin approval
         return WorkspaceResolution.NeedsOnboarding(
             accountEmail = normalizedEmail.ifBlank { rawEmail.ifBlank { uid } },
             phoneNumber = normalizedPhone,
-            personalSomitiId = personalSomitiId,
+            personalSomitiId = MAIN_SOMITI_ID,
         )
     }
 
     suspend fun createPersonalWorkspace(
-        includeSampleData: Boolean,
-        customOwnerName: String = "",
-        customCommitteeName: String = "",
-    ): Result<String> = runSuspendCatching {
-        val user = Firebase.auth.currentUser
-            ?: throw IllegalStateException("অনুগ্রহ করে প্রথমে Google অ্যাকাউন্ট দিয়ে লগইন করুন।")
-        val uid = user.uid
-        val normalizedEmail = normalizeEmail(user.email.orEmpty()).takeIf { isValidEmail(it) }.orEmpty()
-        val normalizedPhone = normalizeBdPhoneE164(user.phoneNumber.orEmpty()).takeIf { isValidE164Phone(it) }.orEmpty()
-        val displayName = customOwnerName.trim().takeIf { it.isNotBlank() }
-            ?: user.displayName?.takeIf { it.isNotBlank() }
-            ?: normalizedEmail.substringBefore("@").ifBlank { normalizedPhone.ifBlank { "অ্যাডমিন" } }
-        val somitiId = "ws_$uid"
-
-        try {
-            seedSomitiData(
-                somitiId = somitiId,
-                ownerUid = uid,
-                creatorEmail = normalizedEmail,
-                creatorPhone = normalizedPhone,
-                creatorName = displayName,
-                includeSampleData = includeSampleData,
-                committeeNameOverride = customCommitteeName.trim(),
-            )
-            val profileExists = userDoc(uid).get().await().exists()
-            upsertUserProfile(
-                uid = uid,
-                email = normalizedEmail,
-                phoneNumber = normalizedPhone,
-                displayName = displayName,
-                activeSomitiId = somitiId,
-                exists = profileExists,
-            )
-            somitiId
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: FirebaseFirestoreException) {
-            reportAndWrap(e, OperationType.WRITE, "somitis/$somitiId")
-        }
-    }
+        @Suppress("UNUSED_PARAMETER") includeSampleData: Boolean,
+        @Suppress("UNUSED_PARAMETER") customOwnerName: String = "",
+        @Suppress("UNUSED_PARAMETER") customCommitteeName: String = "",
+    ): Result<String> = Result.failure(
+        SecurityException("অন্য কোনো অ্যাকাউন্ট নতুন অ্যাডমিন ওয়ার্কস্পেস তৈরি করতে পারবে না। শুধুমাত্র সুপার অ্যাডমিন বন্ধু মহল সমিতি পরিচালনা করেন।")
+    )
 
     fun observeSomiti(somitiId: String): Flow<Somiti?> = callbackFlow {
         val registration = somitiDoc(somitiId)
@@ -326,11 +275,10 @@ class SomitiRepository(private val appContext: Context) {
         currentEmail: String,
         currentPhone: String,
         currentUid: String,
+        isEmailVerified: Boolean,
     ): Flow<List<SomitiMember>> = callbackFlow {
-        val isPrivileged = somiti.ownerUid == currentUid ||
-            isBootstrappedAdmin(currentUid, currentEmail) ||
-            somitiId == "ws_$currentUid" ||
-            (currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
+        val isPrivileged = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
+            (isEmailVerified && currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
             (currentPhone.isNotBlank() && currentPhone in somiti.officialPhones)
 
         val query = when {
@@ -366,11 +314,10 @@ class SomitiRepository(private val appContext: Context) {
         currentEmail: String,
         currentPhone: String,
         currentUid: String,
+        isEmailVerified: Boolean,
     ): Flow<List<SomitiPayment>> = callbackFlow {
-        val isPrivileged = somiti.ownerUid == currentUid ||
-            isBootstrappedAdmin(currentUid, currentEmail) ||
-            somitiId == "ws_$currentUid" ||
-            (currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
+        val isPrivileged = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
+            (isEmailVerified && currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
             (currentPhone.isNotBlank() && currentPhone in somiti.officialPhones)
 
         val query = when {
@@ -406,11 +353,10 @@ class SomitiRepository(private val appContext: Context) {
         currentEmail: String,
         currentPhone: String,
         currentUid: String,
+        isEmailVerified: Boolean,
     ): Flow<List<SomitiNotice>> = callbackFlow {
-        val isPrivileged = somiti.ownerUid == currentUid ||
-            isBootstrappedAdmin(currentUid, currentEmail) ||
-            somitiId == "ws_$currentUid" ||
-            (currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
+        val isPrivileged = isSuperAdmin(currentUid, currentEmail, isEmailVerified) ||
+            (isEmailVerified && currentEmail.isNotBlank() && currentEmail in somiti.officialEmails) ||
             (currentPhone.isNotBlank() && currentPhone in somiti.officialPhones)
 
         val query = when {
@@ -466,12 +412,33 @@ class SomitiRepository(private val appContext: Context) {
             "সদস্যের মোবাইল নম্বর অথবা Google ইমেইল অন্তত একটি দিন।"
         }
 
+        val callerIsSuperAdmin = isCurrentUserVerifiedSuperAdmin()
+        val normalizedLinkedEmail = cleanEmail.takeIf { isValidEmail(it) }
         val normalizedLinkedPhone = normalizeBdPhoneE164(cleanPhone)
             .takeIf { it.length in 8..30 && isValidE164Phone(it) }
-        val normalizedLinkedEmail = cleanEmail.takeIf { isValidEmail(it) }
 
         val targetId = editMemberId?.takeIf { it.isNotBlank() }
             ?: sanitizeDocId(memberCode.trim().ifBlank { "M-${100 + existingMembers.size + 1}" })
+
+        val existingTarget = existingMembers.firstOrNull { it.id == targetId }
+        val targetIsSuperAdminRecord = existingTarget?.linkedEmail == BOOTSTRAPPED_ADMIN_EMAIL ||
+            existingTarget?.parsedRole == SomitiRole.ADMIN ||
+            normalizedLinkedEmail == BOOTSTRAPPED_ADMIN_EMAIL
+        if (targetIsSuperAdminRecord) {
+            require(callerIsSuperAdmin) { "সুপার অ্যাডমিনের তথ্য শুধুমাত্র সুপার অ্যাডমিন পরিবর্তন করতে পারবেন।" }
+        }
+        if (role == SomitiRole.ADMIN) {
+            require(callerIsSuperAdmin && normalizedLinkedEmail == BOOTSTRAPPED_ADMIN_EMAIL) {
+                "অন্য কোনো অ্যাকাউন্টকে সুপার অ্যাডমিন হিসেবে নির্ধারণ করা যাবে না।"
+            }
+        }
+        if (role == SomitiRole.PRESIDENT) {
+            require(callerIsSuperAdmin) { "সভাপতি পদবী শুধুমাত্র সুপার অ্যাডমিন নির্ধারণ করতে পারবেন।" }
+        }
+        val isSoleSuperAdminEmail = normalizedLinkedEmail == BOOTSTRAPPED_ADMIN_EMAIL ||
+            existingTarget?.linkedEmail == BOOTSTRAPPED_ADMIN_EMAIL
+        val enforcedRole = if (isSoleSuperAdminEmail) SomitiRole.ADMIN else role.takeIf { it != SomitiRole.ADMIN } ?: SomitiRole.MEMBER
+        val enforcedStatus = if (isSoleSuperAdminEmail) MemberStatus.APPROVED else status
 
         val duplicateEmail = existingMembers.firstOrNull {
             it.id != targetId &&
@@ -495,15 +462,15 @@ class SomitiRepository(private val appContext: Context) {
         val updatedList = existingMembers.toMutableList()
         val draftMember = SomitiMember(
             id = targetId,
-            ownerUid = somiti.ownerUid,
+            ownerUid = BOOTSTRAPPED_ADMIN_UID,
             memberCode = finalCode,
             name = cleanName,
             phone = cleanPhone.take(30),
             linkedPhone = normalizedLinkedPhone,
             email = cleanEmail.take(150),
             linkedEmail = normalizedLinkedEmail,
-            role = role.wireValue,
-            status = status.wireValue,
+            role = enforcedRole.wireValue,
+            status = enforcedStatus.wireValue,
             monthlyFee = monthlyFee.coerceIn(0L, 10_000_000L),
             totalExpected = totalExpected.coerceIn(0L, 100_000_000L),
             address = address.trim().take(200),
@@ -517,7 +484,7 @@ class SomitiRepository(private val appContext: Context) {
 
         if (editMemberId == null) {
             val payload = hashMapOf<String, Any>(
-                "ownerUid" to somiti.ownerUid,
+                "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
                 "memberCode" to draftMember.memberCode,
                 "name" to draftMember.name,
                 "phone" to draftMember.phone,
@@ -586,6 +553,9 @@ class SomitiRepository(private val appContext: Context) {
         existingMembers: List<SomitiMember>,
         member: SomitiMember,
     ): Result<Unit> = runSuspendCatching {
+        require(member.linkedEmail != BOOTSTRAPPED_ADMIN_EMAIL && member.parsedRole != SomitiRole.ADMIN) {
+            "সুপার অ্যাডমিনের সদস্যপদ স্থগিত করা যাবে না।"
+        }
         val nextStatus = if (member.parsedStatus == MemberStatus.APPROVED) {
             MemberStatus.INACTIVE
         } else {
@@ -632,6 +602,10 @@ class SomitiRepository(private val appContext: Context) {
         existingMembers: List<SomitiMember>,
         memberId: String,
     ): Result<Unit> = runSuspendCatching {
+        val targetMember = existingMembers.firstOrNull { it.id == memberId }
+        require(targetMember?.linkedEmail != BOOTSTRAPPED_ADMIN_EMAIL && targetMember?.parsedRole != SomitiRole.ADMIN) {
+            "সুপার অ্যাডমিনকে সদস্য তালিকা থেকে মুছে ফেলা যাবে না।"
+        }
         val remaining = existingMembers.filterNot { it.id == memberId }
         val acl = computeAclLists(remaining, somiti)
         val batchOps = mutableListOf<(WriteBatch) -> Unit>()
@@ -678,7 +652,7 @@ class SomitiRepository(private val appContext: Context) {
         try {
             if (editPaymentId == null) {
                 val payload = hashMapOf<String, Any>(
-                    "ownerUid" to somiti.ownerUid,
+                    "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
                     "receiptCode" to targetId,
                     "memberId" to member.id,
                     "memberName" to member.name.take(100),
@@ -762,7 +736,7 @@ class SomitiRepository(private val appContext: Context) {
         try {
             if (editNoticeId == null) {
                 val payload = mapOf(
-                    "ownerUid" to somiti.ownerUid,
+                    "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
                     "title" to cleanTitle.take(150),
                     "body" to cleanBody.take(1500),
                     "noticeDate" to noticeDate.trim().ifBlank { todayIsoDate() }.take(30),
@@ -823,6 +797,9 @@ class SomitiRepository(private val appContext: Context) {
         defaultMonthlyFee: Long,
         tickerBanner: String,
     ): Result<Unit> = runSuspendCatching {
+        require(isCurrentUserVerifiedSuperAdmin()) {
+            "শুধুমাত্র সুপার অ্যাডমিন সমিতির সেটিংস পরিবর্তন করতে পারবেন।"
+        }
         val cleanName = committeeName.trim()
         require(cleanName.isNotBlank()) { "সমিতির নাম খালি রাখা যাবে না।" }
         try {
@@ -845,10 +822,12 @@ class SomitiRepository(private val appContext: Context) {
     suspend fun resetWithSampleData(somitiId: String): Result<Unit> = runSuspendCatching {
         val user = Firebase.auth.currentUser
             ?: throw IllegalStateException("অনুগ্রহ করে প্রথমে লগইন করুন।")
+        require(isSuperAdmin(user.uid, user.email.orEmpty(), user.isEmailVerified)) {
+            "শুধুমাত্র সুপার অ্যাডমিন নমুনা ডাটা রিসেট করতে পারবেন।"
+        }
         val normalizedEmail = normalizeEmail(user.email.orEmpty()).takeIf { isValidEmail(it) }.orEmpty()
         val normalizedPhone = normalizeBdPhoneE164(user.phoneNumber.orEmpty()).takeIf { isValidE164Phone(it) }.orEmpty()
-        val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: "অ্যাডমিন"
-        val ownerUid = somitiDoc(somitiId).get().await().getString("ownerUid") ?: user.uid
+        val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: "সুপার অ্যাডমিন"
 
         try {
             val existingMembers = membersCol(somitiId).get().await().documents
@@ -862,7 +841,7 @@ class SomitiRepository(private val appContext: Context) {
 
             seedSomitiData(
                 somitiId = somitiId,
-                ownerUid = ownerUid,
+                ownerUid = BOOTSTRAPPED_ADMIN_UID,
                 creatorEmail = normalizedEmail,
                 creatorPhone = normalizedPhone,
                 creatorName = displayName,
@@ -881,6 +860,7 @@ class SomitiRepository(private val appContext: Context) {
         phoneNumber: String,
         displayName: String,
         activeSomitiId: String,
+        role: String,
         exists: Boolean,
     ) {
         if (!exists) {
@@ -891,6 +871,7 @@ class SomitiRepository(private val appContext: Context) {
                     "phoneNumber" to phoneNumber.take(40),
                     "displayName" to displayName.take(100),
                     "activeSomitiId" to activeSomitiId,
+                    "role" to role,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
@@ -902,6 +883,7 @@ class SomitiRepository(private val appContext: Context) {
                     "phoneNumber" to phoneNumber.take(40),
                     "displayName" to displayName.take(100),
                     "activeSomitiId" to activeSomitiId,
+                    "role" to role,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             ).await()
@@ -952,99 +934,195 @@ class SomitiRepository(private val appContext: Context) {
         return null
     }
 
-    private suspend fun ensureAccountAuthorizedInSomiti(
+    /**
+     * Automatically repairs any previously misassigned admin roles, wrong ownerUid,
+     * or stale ACL lists inside bondhu_mohol whenever the sole verified Super Admin logs in.
+     */
+    private suspend fun repairBondhuMoholAndSuperAdmin(
         somitiId: String,
-        uid: String,
-        email: String,
-        phone: String,
+        superAdminEmail: String,
+        superAdminPhone: String,
     ) {
-        val snap = somitiDoc(somitiId).get().await()
-        val somiti = snap.toObject(Somiti::class.java) ?: return
+        val somitiSnap = somitiDoc(somitiId).get().await()
+        val somiti = somitiSnap.toObject(Somiti::class.java) ?: return
+        val membersSnap = membersCol(somitiId).get().await()
+        val rawMembers = membersSnap.documents.mapNotNull {
+            it.toObject(SomitiMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }
 
-        val emailNeedsSync = email.isNotBlank() && (
-            email !in somiti.adminPresidentEmails ||
-                email !in somiti.officialEmails ||
-                email !in somiti.memberEmails
+        val superAdminMemberDocId = rawMembers.firstOrNull {
+            it.linkedEmail == BOOTSTRAPPED_ADMIN_EMAIL
+        }?.id ?: rawMembers.firstOrNull {
+            it.id == "M-100" && (it.linkedEmail.isNullOrBlank() || it.parsedRole == SomitiRole.ADMIN)
+        }?.id
+
+        var hasAnyRepair = somiti.ownerUid != BOOTSTRAPPED_ADMIN_UID
+        val validPhone = superAdminPhone.takeIf { it.length in 8..30 && isValidE164Phone(it) }
+        val repairedMembersMutable = rawMembers.map { m ->
+            val isSuperAdminDoc = m.id == superAdminMemberDocId
+            if (isSuperAdminDoc) {
+                val updatedEmail = if (superAdminEmail.isNotBlank()) superAdminEmail else BOOTSTRAPPED_ADMIN_EMAIL
+                if (m.ownerUid != BOOTSTRAPPED_ADMIN_UID ||
+                    m.parsedRole != SomitiRole.ADMIN ||
+                    m.parsedStatus != MemberStatus.APPROVED ||
+                    m.linkedEmail != updatedEmail
+                ) {
+                    hasAnyRepair = true
+                }
+                m.copy(
+                    ownerUid = BOOTSTRAPPED_ADMIN_UID,
+                    email = updatedEmail,
+                    linkedEmail = updatedEmail,
+                    phone = validPhone ?: m.phone,
+                    linkedPhone = validPhone ?: m.linkedPhone,
+                    role = SomitiRole.ADMIN.wireValue,
+                    status = MemberStatus.APPROVED.wireValue,
+                )
+            } else {
+                // Demote any other account that was wrongly assigned ADMIN previously
+                val fixedRole = if (m.parsedRole == SomitiRole.ADMIN) {
+                    hasAnyRepair = true
+                    SomitiRole.MEMBER.wireValue
+                } else {
+                    m.role
+                }
+                if (m.ownerUid != BOOTSTRAPPED_ADMIN_UID) {
+                    hasAnyRepair = true
+                }
+                m.copy(ownerUid = BOOTSTRAPPED_ADMIN_UID, role = fixedRole)
+            }
+        }.toMutableList()
+
+        val createdSuperAdminDoc = if (superAdminMemberDocId == null) {
+            hasAnyRepair = true
+            val newDocId = if (rawMembers.none { it.id == "M-100" }) "M-100" else "ADMIN-SUPER"
+            val adminEmail = superAdminEmail.ifBlank { BOOTSTRAPPED_ADMIN_EMAIL }
+            val newAdmin = SomitiMember(
+                id = newDocId,
+                ownerUid = BOOTSTRAPPED_ADMIN_UID,
+                memberCode = "ADMIN-01",
+                name = "সুপার অ্যাডমিন",
+                phone = validPhone ?: "01700000000",
+                linkedPhone = validPhone,
+                email = adminEmail,
+                linkedEmail = adminEmail,
+                role = SomitiRole.ADMIN.wireValue,
+                status = MemberStatus.APPROVED.wireValue,
+                monthlyFee = 500L,
+                totalExpected = 6000L,
+                address = "ময়মনসিংহ",
             )
-        val phoneNeedsSync = phone.isNotBlank() && (
-            phone !in somiti.adminPresidentPhones ||
-                phone !in somiti.officialPhones ||
-                phone !in somiti.memberPhones
-            )
-        if (!emailNeedsSync && !phoneNeedsSync) return
+            repairedMembersMutable.add(newAdmin)
+            newAdmin
+        } else {
+            null
+        }
+        val repairedMembers = repairedMembersMutable.toList()
 
-        val nextAdminPhones = if (phone.isNotBlank()) (somiti.adminPresidentPhones + phone).distinct().take(5) else somiti.adminPresidentPhones
-        val nextOfficialPhones = if (phone.isNotBlank()) (somiti.officialPhones + phone).distinct().take(10) else somiti.officialPhones
-        val nextMemberPhones = if (phone.isNotBlank()) (somiti.memberPhones + phone).distinct().take(50) else somiti.memberPhones
+        val acl = computeAclLists(repairedMembers, somiti)
+        val aclChanged = somiti.adminPresidentEmails != acl.adminPresidentEmails ||
+            somiti.officialEmails != acl.officialEmails ||
+            somiti.memberEmails != acl.memberEmails ||
+            somiti.adminPresidentPhones != acl.adminPresidentPhones ||
+            somiti.officialPhones != acl.officialPhones ||
+            somiti.memberPhones != acl.memberPhones
 
-        val nextAdminEmails = if (email.isNotBlank()) (somiti.adminPresidentEmails + email).distinct().take(5) else somiti.adminPresidentEmails
-        val nextOfficialEmails = if (email.isNotBlank()) (somiti.officialEmails + email).distinct().take(10) else somiti.officialEmails
-        val nextMemberEmails = if (email.isNotBlank()) (somiti.memberEmails + email).distinct().take(50) else somiti.memberEmails
+        if (!hasAnyRepair && !aclChanged) return
 
         val batchOps = mutableListOf<(WriteBatch) -> Unit>()
         batchOps += { b ->
             b.update(
                 somitiDoc(somitiId),
                 mapOf(
-                    "adminPresidentPhones" to nextAdminPhones,
-                    "officialPhones" to nextOfficialPhones,
-                    "memberPhones" to nextMemberPhones,
-                    "adminPresidentEmails" to nextAdminEmails,
-                    "officialEmails" to nextOfficialEmails,
-                    "memberEmails" to nextMemberEmails,
+                    "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
+                    "adminPresidentPhones" to acl.adminPresidentPhones,
+                    "officialPhones" to acl.officialPhones,
+                    "memberPhones" to acl.memberPhones,
+                    "adminPresidentEmails" to acl.adminPresidentEmails,
+                    "officialEmails" to acl.officialEmails,
+                    "memberEmails" to acl.memberEmails,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             )
         }
 
-        if (somiti.ownerUid == uid || isBootstrappedAdmin(uid, email)) {
-            val membersSnap = membersCol(somitiId).get().await()
-            membersSnap.documents.forEach { d ->
-                val updates = hashMapOf<String, Any>(
-                    "adminPresidentPhones" to nextAdminPhones,
-                    "officialPhones" to nextOfficialPhones,
-                    "adminPresidentEmails" to nextAdminEmails,
-                    "officialEmails" to nextOfficialEmails,
+        repairedMembers.forEach { m ->
+            if (createdSuperAdminDoc != null && m.id == createdSuperAdminDoc.id) {
+                val payload = hashMapOf<String, Any>(
+                    "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
+                    "memberCode" to m.memberCode,
+                    "name" to m.name,
+                    "phone" to m.phone,
+                    "email" to m.email,
+                    "role" to m.role,
+                    "status" to m.status,
+                    "monthlyFee" to m.monthlyFee,
+                    "totalExpected" to m.totalExpected,
+                    "address" to m.address,
+                    "adminPresidentPhones" to acl.adminPresidentPhones,
+                    "officialPhones" to acl.officialPhones,
+                    "adminPresidentEmails" to acl.adminPresidentEmails,
+                    "officialEmails" to acl.officialEmails,
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                if (d.id == "M-100" && email.isNotBlank() && d.getString("linkedEmail").isNullOrBlank()) {
-                    updates["email"] = email
-                    updates["linkedEmail"] = email
-                }
-                batchOps += { b -> b.update(d.reference, updates) }
-            }
-            val paymentsSnap = paymentsCol(somitiId).get().await()
-            paymentsSnap.documents.forEach { d ->
-                batchOps += { b ->
-                    b.update(
-                        d.reference,
-                        mapOf(
-                            "adminPresidentPhones" to nextAdminPhones,
-                            "officialPhones" to nextOfficialPhones,
-                            "adminPresidentEmails" to nextAdminEmails,
-                            "officialEmails" to nextOfficialEmails,
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        ),
-                    )
-                }
-            }
-            val noticesSnap = noticesCol(somitiId).get().await()
-            noticesSnap.documents.forEach { d ->
-                batchOps += { b ->
-                    b.update(
-                        d.reference,
-                        mapOf(
-                            "adminPresidentPhones" to nextAdminPhones,
-                            "officialPhones" to nextOfficialPhones,
-                            "adminPresidentEmails" to nextAdminEmails,
-                            "officialEmails" to nextOfficialEmails,
-                            "audienceEmails" to nextMemberEmails,
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        ),
-                    )
-                }
+                m.linkedEmail?.let { payload["linkedEmail"] = it }
+                m.linkedPhone?.let { payload["linkedPhone"] = it }
+                batchOps += { b -> b.set(membersCol(somitiId).document(m.id), payload) }
+            } else {
+                val updates = hashMapOf<String, Any>(
+                    "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
+                    "role" to m.role,
+                    "status" to m.status,
+                    "email" to m.email,
+                    "adminPresidentPhones" to acl.adminPresidentPhones,
+                    "officialPhones" to acl.officialPhones,
+                    "adminPresidentEmails" to acl.adminPresidentEmails,
+                    "officialEmails" to acl.officialEmails,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                m.linkedEmail?.let { updates["linkedEmail"] = it }
+                m.linkedPhone?.let { updates["linkedPhone"] = it }
+                batchOps += { b -> b.update(membersCol(somitiId).document(m.id), updates) }
             }
         }
+
+        val paymentsSnap = paymentsCol(somitiId).get().await()
+        paymentsSnap.documents.forEach { d ->
+            batchOps += { b ->
+                b.update(
+                    d.reference,
+                    mapOf(
+                        "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
+                        "adminPresidentPhones" to acl.adminPresidentPhones,
+                        "officialPhones" to acl.officialPhones,
+                        "adminPresidentEmails" to acl.adminPresidentEmails,
+                        "officialEmails" to acl.officialEmails,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+        }
+
+        val noticesSnap = noticesCol(somitiId).get().await()
+        noticesSnap.documents.forEach { d ->
+            batchOps += { b ->
+                b.update(
+                    d.reference,
+                    mapOf(
+                        "ownerUid" to BOOTSTRAPPED_ADMIN_UID,
+                        "adminPresidentPhones" to acl.adminPresidentPhones,
+                        "officialPhones" to acl.officialPhones,
+                        "audiencePhones" to acl.audiencePhones,
+                        "adminPresidentEmails" to acl.adminPresidentEmails,
+                        "officialEmails" to acl.officialEmails,
+                        "audienceEmails" to acl.audienceEmails,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+        }
+
         commitInBatches(batchOps)
     }
 
@@ -1246,20 +1324,11 @@ class SomitiRepository(private val appContext: Context) {
     )
 
     private fun computeAclLists(members: List<SomitiMember>, somiti: Somiti): AclLists {
-        val currentUser = Firebase.auth.currentUser
-        val currentUserPhone = normalizeBdPhoneE164(currentUser?.phoneNumber.orEmpty())
-            .takeIf { it.length in 8..30 && isValidE164Phone(it) }
-        val currentUserEmail = normalizeEmail(currentUser?.email.orEmpty())
-            .takeIf { isValidEmail(it) }
-
         val approved = members.filter { it.parsedStatus == MemberStatus.APPROVED }
 
-        val adminPresidentPhones = (approved
+        val adminPresidentPhones = approved
             .filter { it.parsedRole == SomitiRole.ADMIN || it.parsedRole == SomitiRole.PRESIDENT }
-            .mapNotNull { it.linkedPhone?.takeIf { p -> p.length in 8..30 } } +
-            listOfNotNull(currentUserPhone).filter {
-                somiti.ownerUid == currentUser?.uid || it in somiti.adminPresidentPhones
-            })
+            .mapNotNull { it.linkedPhone?.takeIf { p -> p.length in 8..30 } }
             .distinct()
             .take(5)
 
@@ -1280,16 +1349,17 @@ class SomitiRepository(private val appContext: Context) {
             .take(50)
 
         val adminPresidentEmails = (approved
-            .filter { it.parsedRole == SomitiRole.ADMIN || it.parsedRole == SomitiRole.PRESIDENT }
+            .filter {
+                (it.parsedRole == SomitiRole.ADMIN && it.linkedEmail == BOOTSTRAPPED_ADMIN_EMAIL) ||
+                    it.parsedRole == SomitiRole.PRESIDENT
+            }
             .mapNotNull { it.linkedEmail?.takeIf { e -> isValidEmail(e) } } +
-            listOfNotNull(currentUserEmail).filter {
-                somiti.ownerUid == currentUser?.uid || it in somiti.adminPresidentEmails
-            })
+            listOf(BOOTSTRAPPED_ADMIN_EMAIL))
             .distinct()
             .take(5)
 
         val officialEmails = (approved
-            .filter { it.parsedRole.isOfficial }
+            .filter { it.parsedRole.isOfficial && (it.parsedRole != SomitiRole.ADMIN || it.linkedEmail == BOOTSTRAPPED_ADMIN_EMAIL) }
             .mapNotNull { it.linkedEmail?.takeIf { e -> isValidEmail(e) } } + adminPresidentEmails)
             .distinct()
             .take(10)
@@ -1425,6 +1495,8 @@ class SomitiRepository(private val appContext: Context) {
         const val MAIN_SOMITI_ID = "bondhu_mohol"
         const val BOOTSTRAPPED_ADMIN_UID = "wGLIDOmXnpSytEtlqRkvxkoJSHV2"
         const val BOOTSTRAPPED_ADMIN_EMAIL = "mdhasanmahmudkhan99@gmail.com"
+        const val SUPER_ADMIN_USER_ROLE = "super_admin"
+        const val DEFAULT_USER_ROLE = "member"
 
         private val SAMPLE_MEMBERS = listOf(
             SampleMemberSeed(
